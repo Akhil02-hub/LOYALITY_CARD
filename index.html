@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html lang="en-IN">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#0F2A21" />
+    <meta name="color-scheme" content="light" />
+    <meta name="format-detection" content="telephone=no" />
+    <meta name="description"
+        content="Your Omni.sitee loyalty card — collect stamps, track rewards and invite friends." />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Omni.sitee — Your Loyalty Card" />
+    <meta property="og:description"
+        content="Collect stamps, unlock rewards and invite friends. Open your card to see your progress." />
+    <link rel="icon" href="data:," />
+    <title>Omni.sitee — Your Loyalty Card</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <script>
+        // Load web fonts without blocking first paint: media="print" keeps the sheet
+        // off the critical path, then it is switched to "all" once downloaded. If
+        // Google Fonts is slow or unreachable, the styled loader still renders
+        // immediately and text falls back to the system stack (font-display: swap).
+        (function () {
+            var link = document.createElement('link');
+            link.rel = 'stylesheet';
+            link.href = 'https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Playfair+Display:ital,wght@0,600;0,700;0,800;1,600&display=swap';
+            link.media = 'print';
+            link.addEventListener('load', function () { link.media = 'all'; });
+            link.addEventListener('error', function () { link.remove(); });
+            document.head.appendChild(link);
+        })();
+    </script>
+    <link rel="stylesheet" href="./style.css" />
+</head>
+
+<body>
+    <noscript>
+        <p class="noscript">This loyalty card needs JavaScript enabled. Please open it in your phone's browser.</p>
+    </noscript>
+
+    <!-- Ambient background (purely decorative) -->
+    <div class="ambient" aria-hidden="true">
+        <span class="ambient__blob ambient__blob--emerald"></span>
+        <span class="ambient__blob ambient__blob--gold"></span>
+        <span class="ambient__blob ambient__blob--rose"></span>
+        <span class="ambient__grain"></span>
+    </div>
+
+    <!-- Boot loader: removed by app.js as soon as the first screen is ready -->
+    <div id="app-loader" class="app-loader" role="status" aria-live="polite">
+        <div class="loader-emblem" aria-hidden="true">
+            <span class="loader-ring"></span>
+            <span class="loader-ring loader-ring--2"></span>
+            <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.6"
+                stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 3l2.5 5.4 5.9.7-4.4 4 1.2 5.8L12 16l-5.2 2.9 1.2-5.8-4.4-4 5.9-.7L12 3z" />
+            </svg>
+        </div>
+        <p class="loader-title">Omni.sitee</p>
+        <p class="loader-sub" id="loader-text">Preparing your card…</p>
+    </div>
+
+    <main id="app" class="app">
+
+        <!-- ═══════════════ SCREEN 1 — Onboarding ═══════════════ -->
+        <section id="screen-onboarding" class="screen screen--auth" aria-labelledby="onboarding-name">
+            <div class="auth-layout">
+
+                <!-- Decorative 3D member card (desktop) -->
+                <aside class="auth-art" aria-hidden="true">
+                    <div class="art-stage">
+                        <span class="art-orbit art-orbit--one"></span>
+                        <span class="art-orbit art-orbit--two"></span>
+                        <div class="art-card" data-tilt>
+                            <div class="art-card__sheen"></div>
+                            <div class="art-card__top">
+                                <span class="art-chip"></span>
+                                <span class="art-mark" data-art-logo></span>
+                            </div>
+                            <p class="art-card__eyebrow">Members Club</p>
+                            <p class="art-card__name" data-art-name>Your Restaurant</p>
+                            <div class="art-stamps">
+                                <span class="art-stamp art-stamp--on">★</span>
+                                <span class="art-stamp art-stamp--on">★</span>
+                                <span class="art-stamp art-stamp--on">★</span>
+                                <span class="art-stamp">★</span>
+                                <span class="art-stamp">★</span>
+                                <span class="art-stamp">★</span>
+                            </div>
+                            <p class="art-card__foot">Tap. Collect. Indulge.</p>
+                        </div>
+                    </div>
+                    <div class="art-caption">
+                        <p class="art-kicker">The art of loyalty</p>
+                        <p class="art-quote">Every visit brings you a little closer to something delicious.</p>
+                    </div>
+                </aside>
+
+                <div class="auth-panel">
+                    <header class="brand-header">
+                        <div class="brand-mark-wrap">
+                            <span class="brand-halo" aria-hidden="true"></span>
+                            <div class="brand-mark" id="onboarding-logo" aria-hidden="true"></div>
+                        </div>
+                        <p class="brand-kicker">Loyalty Programme</p>
+                        <h1 class="brand-title" id="onboarding-name">Your Restaurant</h1>
+                        <p class="brand-sub" id="onboarding-sub">Collect 6 stamps. Get rewarded.</p>
+                    </header>
+
+                    <!-- method="post" + action="#": if app.js never loads, the browser must not
+                         GET the phone number into the URL, history or Referer headers. -->
+                    <form id="register-form" class="card-form" method="post" action="#" novalidate>
+                        <div class="field">
+                            <label for="reg-name">Your name</label>
+                            <div class="input-shell">
+                                <svg class="input-icon" viewBox="0 0 24 24" width="18" height="18" fill="none"
+                                    stroke="currentColor" stroke-width="1.7" stroke-linecap="round"
+                                    stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M20 21a8 8 0 0 0-16 0" />
+                                    <circle cx="12" cy="8" r="4" />
+                                </svg>
+                                <input id="reg-name" name="name" type="text" required maxlength="60"
+                                    placeholder="Your name" autocomplete="name" autocapitalize="words"
+                                    spellcheck="false" enterkeyhint="next" aria-describedby="reg-error" />
+                            </div>
+                        </div>
+                        <div class="field">
+                            <label for="reg-phone">Mobile number</label>
+                            <div class="input-shell">
+                                <svg class="input-icon" viewBox="0 0 24 24" width="18" height="18" fill="none"
+                                    stroke="currentColor" stroke-width="1.7" stroke-linecap="round"
+                                    stroke-linejoin="round" aria-hidden="true">
+                                    <path
+                                        d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.2a2 2 0 0 1 2.1-.5c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z" />
+                                </svg>
+                                <input id="reg-phone" name="phone" type="tel" required inputmode="tel" autocomplete="tel"
+                                    placeholder="+91 98765 43210" pattern="^\+?[0-9\s-]{7,20}$" enterkeyhint="send"
+                                    aria-describedby="reg-error" />
+                            </div>
+                        </div>
+                        <label class="consent">
+                            <input type="checkbox" id="reg-terms" required />
+                            <span class="consent__box" aria-hidden="true"></span>
+                            <span class="consent__text">I agree to the <a href="./terms.html" target="_blank"
+                                    rel="noopener">loyalty programme terms</a>.</span>
+                        </label>
+                        <label class="consent consent--optional">
+                            <input type="checkbox" id="reg-marketing" />
+                            <span class="consent__box" aria-hidden="true"></span>
+                            <span class="consent__text">Send me occasional offers (optional).</span>
+                        </label>
+                        <button type="submit" class="btn btn--primary" id="reg-submit">
+                            <span class="btn-label">Join the programme</span>
+                            <svg class="btn-arrow" viewBox="0 0 24 24" width="18" height="18" fill="none"
+                                stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+                                aria-hidden="true">
+                                <path d="M5 12h14M13 6l6 6-6 6" />
+                            </svg>
+                        </button>
+                        <p class="error" id="reg-error" role="alert" hidden></p>
+                    </form>
+
+                    <p class="auth-trust">
+                        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+                            stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <rect x="4" y="11" width="16" height="10" rx="2" />
+                            <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+                        </svg>
+                        Your details stay private and secure.
+                    </p>
+                </div>
+            </div>
+        </section>
+
+        <!-- ═══════════════ SCREEN 1B — Identity check (login gate) ═══════════════ -->
+        <section id="screen-login" class="screen screen--auth" aria-labelledby="login-heading" hidden>
+            <div class="auth-layout">
+                <aside class="auth-art" aria-hidden="true">
+                    <div class="art-stage">
+                        <span class="art-orbit art-orbit--one"></span>
+                        <span class="art-orbit art-orbit--two"></span>
+                        <div class="art-card" data-tilt>
+                            <div class="art-card__sheen"></div>
+                            <div class="art-card__top">
+                                <span class="art-chip"></span>
+                                <span class="art-mark" data-art-logo></span>
+                            </div>
+                            <p class="art-card__eyebrow">Members Club</p>
+                            <p class="art-card__name" data-art-name>Your Restaurant</p>
+                            <div class="art-stamps">
+                                <span class="art-stamp art-stamp--on">★</span>
+                                <span class="art-stamp art-stamp--on">★</span>
+                                <span class="art-stamp art-stamp--on">★</span>
+                                <span class="art-stamp">★</span>
+                                <span class="art-stamp">★</span>
+                                <span class="art-stamp">★</span>
+                            </div>
+                            <p class="art-card__foot">Tap. Collect. Indulge.</p>
+                        </div>
+                    </div>
+                    <div class="art-caption">
+                        <p class="art-kicker">Just one quick step</p>
+                        <p class="art-quote">Confirm it's you and step back into your rewards.</p>
+                    </div>
+                </aside>
+
+                <div class="auth-panel">
+                    <header class="brand-header">
+                        <div class="brand-mark-wrap">
+                            <span class="brand-halo" aria-hidden="true"></span>
+                            <div class="brand-mark" id="login-logo" aria-hidden="true"></div>
+                        </div>
+                        <p class="brand-kicker">Verify it's you</p>
+                        <h1 class="brand-title" id="login-heading">Sign in to continue</h1>
+                        <p class="brand-sub" id="login-reason">Confirm your name and mobile number to open your loyalty
+                            card.</p>
+                    </header>
+
+                    <form id="login-form" class="card-form" method="post" action="#" novalidate>
+                        <div class="field">
+                            <label for="login-name">Your name</label>
+                            <div class="input-shell">
+                                <svg class="input-icon" viewBox="0 0 24 24" width="18" height="18" fill="none"
+                                    stroke="currentColor" stroke-width="1.7" stroke-linecap="round"
+                                    stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M20 21a8 8 0 0 0-16 0" />
+                                    <circle cx="12" cy="8" r="4" />
+                                </svg>
+                                <input id="login-name" name="name" type="text" required maxlength="60"
+                                    placeholder="Your name" autocomplete="name" autocapitalize="words"
+                                    spellcheck="false" enterkeyhint="next" aria-describedby="login-form-error" />
+                            </div>
+                        </div>
+                        <div class="field">
+                            <label for="login-phone">Mobile number</label>
+                            <div class="input-shell">
+                                <svg class="input-icon" viewBox="0 0 24 24" width="18" height="18" fill="none"
+                                    stroke="currentColor" stroke-width="1.7" stroke-linecap="round"
+                                    stroke-linejoin="round" aria-hidden="true">
+                                    <path
+                                        d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.2a2 2 0 0 1 2.1-.5c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z" />
+                                </svg>
+                                <input id="login-phone" name="phone" type="tel" required inputmode="tel" autocomplete="tel"
+                                    placeholder="+91 98765 43210" pattern="^\+?[0-9\s-]{7,20}$" enterkeyhint="send"
+                                    aria-describedby="login-form-error" />
+                            </div>
+                        </div>
+                        <!-- Referral context registers a real customer, so consent must be explicit there.
+                             app.js unhides these only when context === 'referral'. -->
+                        <label class="consent" id="login-consent" hidden>
+                            <input type="checkbox" id="login-terms" required />
+                            <span class="consent__box" aria-hidden="true"></span>
+                            <span class="consent__text">I agree to the <a href="./terms.html" target="_blank"
+                                    rel="noopener">loyalty programme terms</a>.</span>
+                        </label>
+                        <label class="consent consent--optional" id="login-marketing-consent" hidden>
+                            <input type="checkbox" id="login-marketing" />
+                            <span class="consent__box" aria-hidden="true"></span>
+                            <span class="consent__text">Send me occasional offers (optional).</span>
+                        </label>
+                        <button type="submit" class="btn btn--primary" id="login-submit-btn">
+                            <span class="btn-label">Verify and open card</span>
+                            <svg class="btn-arrow" viewBox="0 0 24 24" width="18" height="18" fill="none"
+                                stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+                                aria-hidden="true">
+                                <path d="M5 12h14M13 6l6 6-6 6" />
+                            </svg>
+                        </button>
+                        <p class="error" id="login-form-error" role="alert" hidden></p>
+                    </form>
+
+                    <p class="auth-trust">
+                        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+                            stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <rect x="4" y="11" width="16" height="10" rx="2" />
+                            <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+                        </svg>
+                        This card stays linked to your device.
+                    </p>
+                </div>
+            </div>
+        </section>
+
+        <!-- ═══════════════ SCREEN 2 — Card (permanent, no logout) ═══════════════ -->
+        <section id="screen-card" class="screen screen--card" aria-labelledby="card-heading" hidden>
+            <h1 class="sr-only" id="card-heading">Your loyalty card</h1>
+
+            <div class="card-layout">
+
+                <!-- Hero 3D card -->
+                <div class="card-hero">
+                    <div class="card-scene" id="card-scene">
+                        <div class="card-halo" aria-hidden="true"></div>
+                        <article class="card-shell" id="loyalty-card">
+                            <div class="card-decor" aria-hidden="true">
+                                <div class="card-pattern"></div>
+                                <div class="card-orbit card-orbit--a"></div>
+                                <div class="card-orbit card-orbit--b"></div>
+                            </div>
+                            <div class="card-sheen" aria-hidden="true"></div>
+
+                            <div class="card-layer card-layer--top">
+                                <div class="card-top">
+                                    <div class="brand-mark brand-mark--sm" id="card-logo" aria-hidden="true"></div>
+                                    <div class="card-top__text">
+                                        <p class="brand-kicker" id="card-restaurant">Your Restaurant</p>
+                                        <p class="card-plan">Members Club</p>
+                                    </div>
+                                    <span class="card-chip" aria-hidden="true">
+                                        <svg viewBox="0 0 32 24" width="30" height="22" fill="none">
+                                            <rect x="1" y="1" width="30" height="22" rx="5" stroke="currentColor"
+                                                stroke-width="1.4" />
+                                            <path d="M11 1v22M21 1v22M1 8h10M1 16h10M21 8h10M21 16h10"
+                                                stroke="currentColor" stroke-width="1.2" opacity=".8" />
+                                        </svg>
+                                    </span>
+                                </div>
+
+                                <div class="card-intro">
+                                    <h2 class="card-greeting" id="card-greeting">Hello!</h2>
+                                    <p class="card-sub" id="card-progress-text">Start collecting stamps.</p>
+                                </div>
+
+                                <div class="stamp-grid" id="stamp-grid" role="group" aria-label="Stamp collection"></div>
+
+                                <div class="card-progress" id="card-progress" role="progressbar" aria-label="Stamp progress"
+                                    aria-valuemin="0" aria-valuemax="6" aria-valuenow="0">
+                                    <div class="card-progress__fill" id="card-progress-fill"></div>
+                                </div>
+
+                                <div class="card-foot">
+                                    <div class="card-count" role="status" aria-atomic="true">
+                                        <span id="card-count">0</span>
+                                        <span class="card-count-total" id="card-count-total">/ 6</span>
+                                        <span class="card-count-unit">stamps collected</span>
+                                    </div>
+                                    <span class="card-foil-mark" aria-hidden="true">
+                                        <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
+                                            <path d="M12 2l2.4 6.1L21 9.2l-4.8 4.3L17.6 20 12 16.7 6.4 20l1.4-6.5L3 9.2l6.6-1.1L12 2z" />
+                                        </svg>
+                                    </span>
+                                </div>
+                                <p class="sr-only" id="stamp-status" role="status" aria-atomic="true"></p>
+
+                                <div class="reward-banner" id="reward-banner" role="status" aria-atomic="true" hidden>
+                                    <div class="reward-icon" aria-hidden="true">
+                                        <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor">
+                                            <path d="M12 2l2.4 6.1L21 9.2l-4.8 4.3L17.6 20 12 16.7 6.4 20l1.4-6.5L3 9.2l6.6-1.1L12 2z" />
+                                        </svg>
+                                    </div>
+                                    <div class="reward-text">
+                                        <strong>Reward unlocked</strong>
+                                        <span id="reward-description">One free eligible product</span>
+                                    </div>
+                                </div>
+
+                                <p class="card-hint" id="card-hint">Show this card at the counter to collect a stamp.</p>
+                            </div>
+                        </article>
+                    </div>
+                    <p class="card-tilt-hint" aria-hidden="true">
+                        <span class="tilt-dot"></span> Move your pointer to tilt the card
+                    </p>
+                </div>
+
+                <!-- Detail panels -->
+                <div class="card-details">
+
+                    <section class="panel request-section" aria-labelledby="request-title">
+                        <div class="panel-head">
+                            <span class="panel-icon" aria-hidden="true">
+                                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor"
+                                    stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="M12 3l2.5 5.4 5.9.7-4.4 4 1.2 5.8L12 16l-5.2 2.9 1.2-5.8-4.4-4 5.9-.7L12 3z" />
+                                </svg>
+                            </span>
+                            <div>
+                                <h3 id="request-title" class="section-title">Collect a stamp</h3>
+                                <p class="section-eyebrow">At the counter</p>
+                            </div>
+                        </div>
+                        <p class="request-copy">Tap the button below when you are at the counter. Staff will be notified
+                            and confirm your stamp.</p>
+                        <button type="button" class="btn btn--primary btn--glow" id="request-stamp-btn">
+                            <span class="btn-label">Request a stamp</span>
+                            <svg class="btn-arrow" viewBox="0 0 24 24" width="18" height="18" fill="none"
+                                stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+                                aria-hidden="true">
+                                <path d="M5 12h14M13 6l6 6-6 6" />
+                            </svg>
+                        </button>
+                        <p class="request-status" id="request-status" role="status" aria-atomic="true"></p>
+                    </section>
+
+                    <section class="panel history" aria-labelledby="history-title">
+                        <div class="panel-head">
+                            <span class="panel-icon" aria-hidden="true">
+                                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor"
+                                    stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+                                    <path d="M3 3v5h5" />
+                                    <path d="M12 7v5l3 2" />
+                                </svg>
+                            </span>
+                            <div>
+                                <h3 id="history-title" class="section-title">Recent activity</h3>
+                                <p class="section-eyebrow">Your stamp journey</p>
+                            </div>
+                        </div>
+                        <ul class="history-list" id="history-list">
+                            <li class="history-empty">No activity yet.</li>
+                        </ul>
+                    </section>
+
+                    <section class="panel referral" aria-labelledby="referral-title">
+                        <div class="panel-head">
+                            <span class="panel-icon" aria-hidden="true">
+                                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor"
+                                    stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                                    <circle cx="9" cy="7" r="4" />
+                                    <path d="M19 8v6M22 11h-6" />
+                                </svg>
+                            </span>
+                            <div>
+                                <h3 id="referral-title" class="section-title">Invite a friend</h3>
+                                <p class="section-eyebrow">Good things are better shared</p>
+                            </div>
+                        </div>
+                        <p class="referral-copy">Share your link. When they join and make a qualifying purchase, you both
+                            win.</p>
+                        <div class="referral-box">
+                            <input id="referral-link" type="text" readonly aria-label="Your referral link" />
+                            <button type="button" class="btn btn--gold" id="referral-copy"
+                                aria-label="Copy referral link">
+                                <span class="btn-label">Copy</span>
+                            </button>
+                        </div>
+                        <p class="referral-meta" id="referral-meta" role="status" aria-atomic="true"></p>
+                    </section>
+
+                    <footer class="customer-footer">
+                        <p>Powered by <strong>Omni.sitee</strong></p>
+                    </footer>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <div id="toast" class="toast" role="status" aria-atomic="true" hidden></div>
+    <canvas id="confetti-canvas" class="confetti-canvas" aria-hidden="true"></canvas>
+
+    <script type="module" src="./app.js"></script>
+    <script>
+        // If the module never boots (offline CDN, blocked script), tell the visitor
+        // instead of leaving the loader spinning forever.
+        window.setTimeout(function () {
+            var root = document.documentElement;
+            if (root.dataset.ready === '1') return;
+            var txt = document.getElementById('loader-text');
+            if (txt) txt.textContent = 'Still loading… check your connection and refresh.';
+            var loader = document.getElementById('app-loader');
+            if (loader) loader.classList.add('app-loader--slow');
+        }, 10000);
+    </script>
+</body>
+
+</html>

@@ -1,0 +1,16 @@
+{
+  "name": "omni-loyalty",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Omni.sitee loyalty card — customer card + owner/staff admin dashboard (static site + Vercel Functions).",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "config": "node scripts/sync-config.mjs",
+    "build": "node scripts/build-env.mjs",
+    "dev": "node scripts/dev-server.mjs",
+    "dev:vercel": "vercel dev"
+  }
+}

@@ -1,0 +1,718 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#0F2A21" />
+    <meta name="color-scheme" content="light" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="description" content="Owner and staff dashboard for the Omni.sitee loyalty programme." />
+    <link rel="icon" href="data:," />
+    <title>Omni.sitee — Admin</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <script>
+        // Non-blocking web fonts: the styled loader paints immediately and text falls
+        // back to the system stack until Playfair Display / Manrope arrive.
+        (function () {
+            var link = document.createElement('link');
+            link.rel = 'stylesheet';
+            link.href = 'https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Playfair+Display:ital,wght@0,600;0,700;0,800;1,600&display=swap';
+            link.media = 'print';
+            link.addEventListener('load', function () { link.media = 'all'; });
+            link.addEventListener('error', function () { link.remove(); });
+            document.head.appendChild(link);
+        })();
+    </script>
+    <link rel="stylesheet" href="./admin.css" />
+</head>
+
+<body>
+    <a class="skip-link" href="#main-content">Skip to main content</a>
+
+    <noscript>
+        <p class="noscript">The admin dashboard needs JavaScript enabled. Please open it in a modern browser.</p>
+    </noscript>
+
+    <!-- Ambient background (purely decorative) -->
+    <div class="ambient" aria-hidden="true">
+        <span class="ambient__blob ambient__blob--emerald"></span>
+        <span class="ambient__blob ambient__blob--gold"></span>
+        <span class="ambient__blob ambient__blob--rose"></span>
+        <span class="ambient__grain"></span>
+    </div>
+
+    <!-- Boot loader: removed as soon as the first screen is ready -->
+    <div id="app-loader" class="app-loader" role="status" aria-live="polite">
+        <div class="loader-emblem" aria-hidden="true">
+            <span class="loader-ring"></span>
+            <span class="loader-ring loader-ring--2"></span>
+            <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.6"
+                stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 3l2.5 5.4 5.9.7-4.4 4 1.2 5.8L12 16l-5.2 2.9 1.2-5.8-4.4-4 5.9-.7L12 3z" />
+            </svg>
+        </div>
+        <p class="loader-title">Omni.sitee</p>
+        <p class="loader-sub" id="loader-text">Opening your dashboard…</p>
+    </div>
+
+    <script>
+        // Safety nets for slow or failed script loads (classic script, runs even if
+        // the ES module never executes).
+        window.setTimeout(function () {
+            var loader = document.getElementById('app-loader');
+            if (!loader || loader.classList.contains('app-loader--done')) return;
+            loader.classList.add('app-loader--slow');
+            var text = document.getElementById('loader-text');
+            if (text) text.textContent = 'Still connecting — checking your configuration…';
+        }, 10000);
+        window.setTimeout(function () {
+            if (document.documentElement.dataset.ready === '1') return;
+            var loader = document.getElementById('app-loader');
+            if (!loader || loader.classList.contains('app-loader--done')) return;
+            loader.classList.add('app-loader--done');
+            var dash = document.getElementById('dashboard-screen');
+            if (dash && !dash.hidden) return;
+            var login = document.getElementById('login-screen');
+            if (login) login.hidden = false;
+            var err = document.getElementById('login-error');
+            if (err) {
+                err.textContent = 'The admin app could not start. Check your connection and refresh the page.';
+                err.hidden = false;
+            }
+            var btn = document.getElementById('login-submit');
+            if (btn) btn.disabled = true;
+        }, 14000);
+    </script>
+
+    <!-- ═══════════════ LOGIN ═══════════════ -->
+    <section id="login-screen" class="auth" aria-labelledby="login-heading" hidden>
+        <div class="auth-layout">
+
+            <!-- Decorative 3D member card (desktop) -->
+            <aside class="auth-art" aria-hidden="true">
+                <div class="art-stage">
+                    <span class="art-orbit art-orbit--one"></span>
+                    <span class="art-orbit art-orbit--two"></span>
+                    <div class="art-card" data-tilt>
+                        <div class="art-card__sheen"></div>
+                        <div class="art-card__top">
+                            <span class="art-chip"></span>
+                            <span class="art-mark">★</span>
+                        </div>
+                        <p class="art-card__eyebrow">Members Club</p>
+                        <p class="art-card__name">Your Restaurant</p>
+                        <div class="art-stamps">
+                            <span class="art-stamp art-stamp--on">★</span>
+                            <span class="art-stamp art-stamp--on">★</span>
+                            <span class="art-stamp art-stamp--on">★</span>
+                            <span class="art-stamp">★</span>
+                            <span class="art-stamp">★</span>
+                            <span class="art-stamp">★</span>
+                        </div>
+                        <p class="art-card__foot">Tap. Collect. Indulge.</p>
+                    </div>
+                </div>
+                <div class="art-caption">
+                    <p class="art-kicker">Owner &amp; staff studio</p>
+                    <p class="art-quote">Every stamp poured, every reward earned — all in one place.</p>
+                    <ul class="art-points">
+                        <li>
+                            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor"
+                                stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M20 6L9 17l-5-5" />
+                            </svg>
+                            Live stamp requests
+                        </li>
+                        <li>
+                            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor"
+                                stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M20 6L9 17l-5-5" />
+                            </svg>
+                            Customers &amp; rewards
+                        </li>
+                        <li>
+                            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor"
+                                stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M20 6L9 17l-5-5" />
+                            </svg>
+                            Full audit trail
+                        </li>
+                    </ul>
+                </div>
+            </aside>
+
+            <div class="auth-panel">
+                <header class="brand-header">
+                    <div class="brand-mark-wrap">
+                        <span class="brand-halo" aria-hidden="true"></span>
+                        <div class="brand-mark" id="login-brand-mark" aria-hidden="true"></div>
+                    </div>
+                    <p class="brand-kicker">Owner &amp; staff access</p>
+                    <h1 class="brand-title" id="login-heading">Welcome back</h1>
+                    <p class="brand-sub">Sign in to manage your loyalty programme, approve stamps and delight your
+                        regulars.</p>
+                </header>
+
+                <!-- method="post" + action="#": if admin.js never loads, credentials must never
+                     leak into the URL, history or Referer headers. -->
+                <form id="login-form" class="card-form" method="post" action="#" novalidate>
+                    <div class="field">
+                        <label for="login-email">Email address</label>
+                        <div class="input-shell">
+                            <svg class="input-icon" viewBox="0 0 24 24" width="18" height="18" fill="none"
+                                stroke="currentColor" stroke-width="1.7" stroke-linecap="round"
+                                stroke-linejoin="round" aria-hidden="true">
+                                <rect x="3" y="5" width="18" height="14" rx="3" />
+                                <path d="M4 7l8 6 8-6" />
+                            </svg>
+                            <input id="login-email" name="email" type="email" required autocomplete="username"
+                                inputmode="email" autocapitalize="none" spellcheck="false"
+                                placeholder="owner@restaurant.com" enterkeyhint="next"
+                                aria-describedby="login-error" />
+                        </div>
+                    </div>
+                    <div class="field">
+                        <label for="login-password">Password</label>
+                        <div class="input-shell input-shell--password">
+                            <svg class="input-icon" viewBox="0 0 24 24" width="18" height="18" fill="none"
+                                stroke="currentColor" stroke-width="1.7" stroke-linecap="round"
+                                stroke-linejoin="round" aria-hidden="true">
+                                <rect x="4" y="11" width="16" height="10" rx="2.5" />
+                                <path d="M8 11V8a4 4 0 0 1 8 0v3" />
+                            </svg>
+                            <input id="login-password" name="password" type="password" required
+                                autocomplete="current-password" placeholder="Enter your password"
+                                enterkeyhint="go" aria-describedby="login-error" />
+                            <button type="button" class="pw-toggle" id="toggle-password" aria-label="Show password"
+                                aria-pressed="false" title="Show password">
+                                <svg class="pw-toggle__show" viewBox="0 0 24 24" width="19" height="19" fill="none"
+                                    stroke="currentColor" stroke-width="1.7" stroke-linecap="round"
+                                    stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z" />
+                                    <circle cx="12" cy="12" r="3" />
+                                </svg>
+                                <svg class="pw-toggle__hide" viewBox="0 0 24 24" width="19" height="19" fill="none"
+                                    stroke="currentColor" stroke-width="1.7" stroke-linecap="round"
+                                    stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M3 3l18 18" />
+                                    <path d="M10.6 5.1A10.9 10.9 0 0 1 12 5c6.4 0 10 7 10 7a17.7 17.7 0 0 1-3.2 4.1" />
+                                    <path d="M6.7 6.9A17.3 17.3 0 0 0 2 12s3.6 7 10 7a10.6 10.6 0 0 0 4.4-.9" />
+                                    <path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" />
+                                </svg>
+                            </button>
+                        </div>
+                    </div>
+                    <button type="submit" class="btn btn--primary btn--block btn--glow" id="login-submit">
+                        <span class="btn-label">Sign in to dashboard</span>
+                        <svg class="btn-arrow" viewBox="0 0 24 24" width="18" height="18" fill="none"
+                            stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+                            aria-hidden="true">
+                            <path d="M5 12h14M13 6l6 6-6 6" />
+                        </svg>
+                    </button>
+                    <p class="error" id="login-error" role="alert" hidden></p>
+                </form>
+
+                <p class="auth-trust">
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+                        stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M12 3l7 3v5c0 4.4-2.9 8.4-7 10-4.1-1.6-7-5.6-7-10V6l7-3z" />
+                        <path d="M9 12l2 2 4-4" />
+                    </svg>
+                    Only authorized owner &amp; staff accounts can sign in.
+                </p>
+                <p class="auth-note">
+                    Logins are managed in your environment variables — <code>OWNER_EMAIL</code>,
+                    <code>STAFF_1_EMAIL</code>, <code>STAFF_2_EMAIL</code>…
+                </p>
+            </div>
+        </div>
+    </section>
+
+    <!-- ═══════════════ DASHBOARD ═══════════════ -->
+    <div id="dashboard-screen" class="admin-shell" hidden>
+        <aside class="sidebar" aria-label="Dashboard navigation">
+            <div class="sidebar__brand">
+                <div class="brand-mark brand-mark--sm" id="admin-logo" aria-hidden="true"></div>
+                <div class="sidebar__brand-text">
+                    <strong id="business-name">Restaurant</strong>
+                    <span class="sidebar__role" id="staff-name">Owner</span>
+                </div>
+                <button id="logout-btn-mobile" class="icon-btn icon-btn--dark" aria-label="Sign out"
+                    title="Sign out" type="button">
+                    <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor"
+                        stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M9 21H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3" />
+                        <path d="M16 17l5-5-5-5M21 12H9" />
+                    </svg>
+                </button>
+            </div>
+
+            <nav class="sidebar__nav" aria-label="Dashboard sections">
+                <p class="sidebar__label">Workspace</p>
+                <button class="nav-item" data-view="overview" type="button">
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"
+                        stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <rect x="3" y="3" width="7.5" height="7.5" rx="2" />
+                        <rect x="13.5" y="3" width="7.5" height="7.5" rx="2" />
+                        <rect x="3" y="13.5" width="7.5" height="7.5" rx="2" />
+                        <rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2" />
+                    </svg>
+                    <span>Overview</span>
+                </button>
+                <button class="nav-item" data-view="pending" type="button">
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"
+                        stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M18 8a6 6 0 0 0-12 0c0 7-3 8-3 8h18s-3-1-3-8" />
+                        <path d="M13.7 21a2 2 0 0 1-3.4 0" />
+                    </svg>
+                    <span>Pending requests</span>
+                    <span id="pending-badge" class="nav-badge" hidden>0</span>
+                </button>
+                <button class="nav-item" data-view="customers" type="button">
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"
+                        stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                        <circle cx="9" cy="7" r="4" />
+                        <path d="M22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8" />
+                    </svg>
+                    <span>Customers</span>
+                </button>
+                <button class="nav-item" data-view="history" type="button">
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"
+                        stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M3 12a9 9 0 1 0 2.6-6.4L3 8" />
+                        <path d="M3 3v5h5" />
+                        <path d="M12 7v5l3 2" />
+                    </svg>
+                    <span>Stamp history</span>
+                </button>
+                <button class="nav-item" data-view="rewards" type="button">
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"
+                        stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <rect x="3" y="8" width="18" height="4" rx="1" />
+                        <path d="M12 8v13M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7" />
+                        <path d="M7.5 8a2.5 2.5 0 0 1 0-5C11 3 12 8 12 8s1-5 4.5-5a2.5 2.5 0 0 1 0 5" />
+                    </svg>
+                    <span>Rewards</span>
+                </button>
+
+                <p class="sidebar__label sidebar__label--owner" data-owner-only>Owner only</p>
+                <button class="nav-item" data-view="staff" data-owner-only type="button">
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"
+                        stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M12 22s8-3.6 8-10V5l-8-3-8 3v7c0 6.4 8 10 8 10z" />
+                        <path d="M9 12l2 2 4-4" />
+                    </svg>
+                    <span>Staff</span>
+                </button>
+                <button class="nav-item" data-view="audit" data-owner-only type="button">
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"
+                        stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                        <path d="M14 2v6h6M8 13h8M8 17h5" />
+                    </svg>
+                    <span>Audit logs</span>
+                </button>
+            </nav>
+
+            <div class="sidebar__foot">
+                <div class="user-chip">
+                    <span class="avatar" id="staff-avatar" aria-hidden="true">O</span>
+                    <span class="user-chip__text">
+                        <strong id="staff-chip-name">Owner</strong>
+                        <span id="staff-chip-role">owner</span>
+                    </span>
+                </div>
+                <button id="logout-btn" class="btn btn--sidebar" type="button">
+                    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor"
+                        stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M9 21H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3" />
+                        <path d="M16 17l5-5-5-5M21 12H9" />
+                    </svg>
+                    <span class="btn-label">Sign out</span>
+                </button>
+            </div>
+        </aside>
+
+        <main class="main" id="main-content" tabindex="-1">
+
+            <!-- ───────── Overview ───────── -->
+            <section class="view" id="view-overview" aria-labelledby="overview-title">
+                <header class="view-header">
+                    <div>
+                        <p class="view-eyebrow">Dashboard</p>
+                        <h1 id="overview-title">Overview</h1>
+                        <p class="view-sub">Today at a glance · <span id="today-label"></span></p>
+                    </div>
+                    <div class="view-header__actions">
+                        <a class="btn btn--ghost btn--sm" id="customer-site-link" href="../index.html" target="_blank"
+                            rel="noopener">
+                            <span class="btn-label">Open customer card</span>
+                            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor"
+                                stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M7 17L17 7M9 7h8v8" />
+                            </svg>
+                        </a>
+                    </div>
+                </header>
+
+                <div class="stats-grid">
+                    <article class="stat-card">
+                        <div class="stat-card__top">
+                            <span class="stat-icon" aria-hidden="true">
+                                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor"
+                                    stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                                    <circle cx="9" cy="7" r="4" />
+                                    <path d="M22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8" />
+                                </svg>
+                            </span>
+                            <span class="stat-label">Customers</span>
+                        </div>
+                        <span class="stat-value" id="stat-customers">—</span>
+                        <span class="stat-hint">Enrolled in your programme</span>
+                    </article>
+                    <article class="stat-card">
+                        <div class="stat-card__top">
+                            <span class="stat-icon" aria-hidden="true">
+                                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor"
+                                    stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="M12 3l2.5 5.4 5.9.7-4.4 4 1.2 5.8L12 16l-5.2 2.9 1.2-5.8-4.4-4 5.9-.7L12 3z" />
+                                </svg>
+                            </span>
+                            <span class="stat-label">Stamps today</span>
+                        </div>
+                        <span class="stat-value" id="stat-stamps-today">—</span>
+                        <span class="stat-hint">Awarded since midnight</span>
+                    </article>
+                    <article class="stat-card stat-card--gold">
+                        <div class="stat-card__top">
+                            <span class="stat-icon" aria-hidden="true">
+                                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor"
+                                    stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                                    <rect x="3" y="8" width="18" height="4" rx="1" />
+                                    <path d="M12 8v13M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7" />
+                                    <path d="M7.5 8a2.5 2.5 0 0 1 0-5C11 3 12 8 12 8s1-5 4.5-5a2.5 2.5 0 0 1 0 5" />
+                                </svg>
+                            </span>
+                            <span class="stat-label">Rewards ready</span>
+                        </div>
+                        <span class="stat-value" id="stat-rewards">—</span>
+                        <span class="stat-hint">Waiting to be redeemed</span>
+                    </article>
+                    <article class="stat-card">
+                        <div class="stat-card__top">
+                            <span class="stat-icon" aria-hidden="true">
+                                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor"
+                                    stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="M18 8a6 6 0 0 0-12 0c0 7-3 8-3 8h18s-3-1-3-8" />
+                                    <path d="M13.7 21a2 2 0 0 1-3.4 0" />
+                                </svg>
+                            </span>
+                            <span class="stat-label">Pending</span>
+                        </div>
+                        <span class="stat-value" id="stat-pending">—</span>
+                        <span class="stat-hint">Requests awaiting review</span>
+                    </article>
+                </div>
+
+                <div class="overview-grid">
+                    <!-- Live 3D loyalty card preview -->
+                    <section class="panel preview-panel" aria-labelledby="preview-title">
+                        <header class="panel__head">
+                            <div>
+                                <p class="panel__eyebrow">Live preview</p>
+                                <h2 id="preview-title">Your loyalty card</h2>
+                            </div>
+                            <span class="pill pill--gold" id="preview-stamp-pill">6 stamps</span>
+                        </header>
+                        <div class="preview-stage">
+                            <div class="pc-scene">
+                                <div class="pc-card" id="preview-card" data-tilt>
+                                    <div class="pc-decor" aria-hidden="true">
+                                        <span class="pc-pattern"></span>
+                                        <span class="pc-orbit pc-orbit--a"></span>
+                                        <span class="pc-orbit pc-orbit--b"></span>
+                                    </div>
+                                    <span class="pc-sheen" aria-hidden="true"></span>
+                                    <div class="pc-layer">
+                                        <div class="pc-top">
+                                            <span class="pc-mark" id="preview-logo" aria-hidden="true">★</span>
+                                            <div class="pc-top__text">
+                                                <p class="pc-kicker">Members Club</p>
+                                                <p class="pc-plan" id="preview-plan">Collect stamps. Get rewarded.</p>
+                                            </div>
+                                            <svg class="pc-chip" viewBox="0 0 24 24" width="24" height="24" fill="none"
+                                                stroke="currentColor" stroke-width="1.6" stroke-linecap="round"
+                                                stroke-linejoin="round" aria-hidden="true">
+                                                <path d="M12 3l2.2 4.8 5.2.6-3.9 3.5 1.1 5.1L12 14.4 7.4 17l1.1-5.1L4.6 8.4l5.2-.6L12 3z" />
+                                            </svg>
+                                        </div>
+                                        <h3 class="pc-name" id="preview-name">Your Restaurant</h3>
+                                        <p class="pc-reward" id="preview-reward">A complimentary reward</p>
+                                        <div class="pc-stamps" id="preview-stamps" aria-hidden="true"></div>
+                                        <div class="pc-progress" aria-hidden="true">
+                                            <span class="pc-progress__fill" id="preview-progress"></span>
+                                        </div>
+                                        <div class="pc-foot">
+                                            <div class="pc-count">
+                                                <strong id="preview-count">3</strong>
+                                                <span class="pc-count__total" id="preview-total">/ 6</span>
+                                                <span class="pc-count__unit">stamps collected</span>
+                                            </div>
+                                            <span class="pc-foil" aria-hidden="true">★</span>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        <p class="panel__foot">
+                            Built live from your programme settings — this is what customers see on their phone.
+                            <span class="tilt-hint">
+                                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor"
+                                    stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M5 3l14 8-6.2 1.5L9.5 19 5 3z" />
+                                </svg>
+                                Move your pointer to tilt
+                            </span>
+                        </p>
+                    </section>
+
+                    <!-- Customer site QR -->
+                    <section class="panel qr-panel" aria-labelledby="site-qr-title">
+                        <header class="panel__head">
+                            <div>
+                                <p class="panel__eyebrow">Counter QR</p>
+                                <h2 id="site-qr-title">Customer site QR</h2>
+                            </div>
+                        </header>
+                        <div class="qr-wrap">
+                            <div class="qr-box" id="admin-site-qr" role="img"
+                                aria-label="QR code to open the customer loyalty card"></div>
+                            <div class="qr-copy">
+                                <p>Customers scan this code to open your loyalty card page directly. Print it and
+                                    place it at the counter.</p>
+                                <code class="qr-url" id="admin-site-url">Generating…</code>
+                                <button class="btn btn--ghost btn--sm" id="copy-site-url" type="button">
+                                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor"
+                                        stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"
+                                        aria-hidden="true">
+                                        <rect x="9" y="9" width="12" height="12" rx="2.5" />
+                                        <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                                    </svg>
+                                    <span class="btn-label">Copy link</span>
+                                </button>
+                            </div>
+                        </div>
+                    </section>
+                </div>
+            </section>
+
+            <!-- ───────── Pending ───────── -->
+            <section class="view" id="view-pending" hidden aria-labelledby="pending-title">
+                <header class="view-header">
+                    <div>
+                        <p class="view-eyebrow">Queue</p>
+                        <h1 id="pending-title">Pending requests</h1>
+                        <p class="view-sub">Approve verified purchases. Each approval adds one stamp.</p>
+                    </div>
+                    <div class="view-header__actions">
+                        <button class="btn btn--ghost btn--sm" id="refresh-pending" type="button">
+                            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor"
+                                stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6" />
+                            </svg>
+                            <span class="btn-label">Refresh</span>
+                        </button>
+                    </div>
+                </header>
+                <div id="pending-list" class="pending-list" aria-live="polite"></div>
+            </section>
+
+            <!-- ───────── Customers ───────── -->
+            <section class="view" id="view-customers" hidden aria-labelledby="customers-title">
+                <header class="view-header">
+                    <div>
+                        <p class="view-eyebrow">Directory</p>
+                        <h1 id="customers-title">Customers</h1>
+                        <p class="view-sub">People enrolled in your loyalty programme.</p>
+                    </div>
+                </header>
+                <div class="table-card">
+                    <div class="table-scroll">
+                        <table>
+                            <caption class="sr-only">Customers enrolled in the loyalty programme</caption>
+                            <thead>
+                                <tr>
+                                    <th scope="col">Customer</th>
+                                    <th scope="col">Card</th>
+                                    <th scope="col">Status</th>
+                                    <th scope="col">Joined</th>
+                                    <th scope="col"><span class="sr-only">Actions</span></th>
+                                </tr>
+                            </thead>
+                            <tbody id="customers-body"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ───────── History ───────── -->
+            <section class="view" id="view-history" hidden aria-labelledby="history-title">
+                <header class="view-header">
+                    <div>
+                        <p class="view-eyebrow">Ledger</p>
+                        <h1 id="history-title">Stamp history</h1>
+                        <p class="view-sub">Append-only ledger of every stamp event.</p>
+                    </div>
+                </header>
+                <div class="table-card">
+                    <div class="table-scroll">
+                        <table>
+                            <caption class="sr-only">Every stamp award and reversal</caption>
+                            <thead>
+                                <tr>
+                                    <th scope="col">Customer</th>
+                                    <th scope="col">Event</th>
+                                    <th scope="col">Staff</th>
+                                    <th scope="col">Reason</th>
+                                    <th scope="col">When</th>
+                                    <th scope="col"><span class="sr-only">Actions</span></th>
+                                </tr>
+                            </thead>
+                            <tbody id="history-body"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ───────── Rewards ───────── -->
+            <section class="view" id="view-rewards" hidden aria-labelledby="rewards-title">
+                <header class="view-header">
+                    <div>
+                        <p class="view-eyebrow">Redemptions</p>
+                        <h1 id="rewards-title">Rewards</h1>
+                        <p class="view-sub">Unlocked rewards awaiting redemption.</p>
+                    </div>
+                </header>
+                <div class="table-card">
+                    <div class="table-scroll">
+                        <table>
+                            <caption class="sr-only">Rewards unlocked by customers</caption>
+                            <thead>
+                                <tr>
+                                    <th scope="col">Customer</th>
+                                    <th scope="col">Reward</th>
+                                    <th scope="col">Status</th>
+                                    <th scope="col"><span class="sr-only">Actions</span></th>
+                                </tr>
+                            </thead>
+                            <tbody id="rewards-body"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ───────── Staff ───────── -->
+            <section class="view" id="view-staff" hidden aria-labelledby="staff-title">
+                <header class="view-header">
+                    <div>
+                        <p class="view-eyebrow">Owner only</p>
+                        <h1 id="staff-title">Staff</h1>
+                        <p class="view-sub">Accounts with access to this dashboard.</p>
+                    </div>
+                </header>
+                <div class="info-banner" role="note">
+                    <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor"
+                        stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <circle cx="12" cy="12" r="9" />
+                        <path d="M12 11v5M12 8h.01" />
+                    </svg>
+                    <div>
+                        <strong>Managed with environment variables</strong>
+                        <p>Add or remove people in Vercel → Settings → Environment Variables using
+                            <code>OWNER_EMAIL</code> / <code>OWNER_PASSWORD</code> and
+                            <code>STAFF_1_EMAIL</code>, <code>STAFF_2_EMAIL</code>… then redeploy. Changes apply the
+                            next time each person signs in.</p>
+                    </div>
+                </div>
+                <div class="table-card">
+                    <div class="table-scroll">
+                        <table>
+                            <caption class="sr-only">Staff accounts linked to this business</caption>
+                            <thead>
+                                <tr>
+                                    <th scope="col">Email</th>
+                                    <th scope="col">Role</th>
+                                    <th scope="col">Can approve</th>
+                                    <th scope="col">Status</th>
+                                    <th scope="col">Joined</th>
+                                </tr>
+                            </thead>
+                            <tbody id="staff-body"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ───────── Audit ───────── -->
+            <section class="view" id="view-audit" hidden aria-labelledby="audit-title">
+                <header class="view-header">
+                    <div>
+                        <p class="view-eyebrow">Owner only</p>
+                        <h1 id="audit-title">Audit logs</h1>
+                        <p class="view-sub">Sensitive actions recorded for accountability.</p>
+                    </div>
+                </header>
+                <div class="table-card">
+                    <div class="table-scroll">
+                        <table>
+                            <caption class="sr-only">Audit events recorded for this business</caption>
+                            <thead>
+                                <tr>
+                                    <th scope="col">Action</th>
+                                    <th scope="col">Actor</th>
+                                    <th scope="col">Target</th>
+                                    <th scope="col">When</th>
+                                </tr>
+                            </thead>
+                            <tbody id="audit-body"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+        </main>
+    </div>
+
+    <!-- Confirm / reason dialog -->
+    <dialog id="action-dialog" class="modal" aria-labelledby="dialog-title" aria-describedby="dialog-message">
+        <form class="modal__card" id="dialog-form" novalidate>
+            <div class="modal__icon" id="dialog-icon" aria-hidden="true">?</div>
+            <h2 class="modal__title" id="dialog-title">Confirm</h2>
+            <p class="modal__message" id="dialog-message"></p>
+            <div class="field modal__reason" id="dialog-reason-field" hidden>
+                <label for="dialog-reason">Reason (required)</label>
+                <textarea id="dialog-reason" rows="3" maxlength="280"
+                    placeholder="e.g. Stamp added by mistake"></textarea>
+                <p class="modal__error" id="dialog-reason-error" role="alert" hidden>Please enter a reason.</p>
+            </div>
+            <div class="modal__actions">
+                <button type="button" class="btn btn--ghost" id="dialog-cancel">Cancel</button>
+                <button type="submit" class="btn btn--primary" id="dialog-confirm">Confirm</button>
+            </div>
+        </form>
+    </dialog>
+
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden>
+        <span class="toast__star" aria-hidden="true">✦</span>
+        <span id="toast-text"></span>
+    </div>
+
+    <script type="module" src="./admin.js"></script>
+</body>
+
+</html>
