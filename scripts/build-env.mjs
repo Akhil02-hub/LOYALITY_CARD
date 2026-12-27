@@ -13,7 +13,7 @@
  * them server-side.
  */
 
-import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -30,7 +30,24 @@ const dist = join(root, 'dist');
 // anything already set by the shell or by Vercel.
 loadEnvFiles(root, ['.env', '.env.local']);
 
-const config = readPublicConfig(process.env);
+let config = readPublicConfig(process.env);
+
+// Fall back to the committed public config.json (URL + anon key only) when
+// Vercel environment variables have not been set yet. Real env vars always win.
+if (validatePublicConfig(config)) {
+  try {
+    const fileConfig = readPublicConfig(
+      JSON.parse(readFileSync(join(root, 'config.json'), 'utf8'))
+    );
+    config = {
+      url: config.url || fileConfig.url,
+      anonKey: config.anonKey || fileConfig.anonKey,
+    };
+  } catch {
+    // No readable root config.json — validated below.
+  }
+}
+
 const problem = validatePublicConfig(config);
 if (problem) {
   console.error(
