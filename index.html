@@ -465,6 +465,23 @@
             var loader = document.getElementById('app-loader');
             if (loader) loader.classList.add('app-loader--slow');
         }, 10000);
+        window.setTimeout(function () {
+            // Module never booted at all (offline CDN / blocked script): reveal the
+            // onboarding screen with an actionable error instead of a dead loader.
+            var root = document.documentElement;
+            if (root.dataset.ready === '1') return;
+            var loader = document.getElementById('app-loader');
+            if (loader) loader.classList.add('app-loader--done');
+            var onboarding = document.getElementById('screen-onboarding');
+            if (onboarding) onboarding.hidden = false;
+            var err = document.getElementById('reg-error');
+            if (err) {
+                err.textContent = 'The loyalty card could not start. Check your connection and refresh the page.';
+                err.hidden = false;
+            }
+            var btn = document.getElementById('reg-submit');
+            if (btn) btn.disabled = true;
+        }, 14000);
     </script>
 </body>
 

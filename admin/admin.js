@@ -1320,9 +1320,13 @@ function renderCustomers() {
   }
 
   state.data.customers.forEach(c => {
-    const card = c.loyalty_cards?.[0];
+    // PostgREST returns a one-to-many embed as an array, but a unique FK on
+    // loyalty_cards.customer_id would make it a single object — accept both.
+    const card = Array.isArray(c.loyalty_cards) ? c.loyalty_cards[0] : c.loyalty_cards;
     // Rewards hang off the card (not directly off the customer) in the schema.
-    const rewards = Array.isArray(card?.rewards) ? card.rewards : [];
+    const rewards = Array.isArray(card?.rewards)
+      ? card.rewards
+      : card?.rewards ? [card.rewards] : [];
     const available = rewards.filter(r => r.status === 'available').length;
     const token = card?.card_token || '';
 

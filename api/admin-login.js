@@ -255,12 +255,38 @@ async function syncStaffAccount(config, account, authUser) {
   );
   const columns = new Set();
   rows.forEach((row) => Object.keys(row || {}).forEach((key) => columns.add(key)));
+  // An empty table returns no keys, so probe the columns we write to learn the
+  // real schema instead of blindly inserting every field (including user_id).
+  const writable = ['email', 'business_id', 'username', 'role', 'status', 'can_approve'];
   if (!columns.size) {
     const sample = await selectRows(config, 'staff_users?select=*&limit=3');
     sample.forEach((row) => Object.keys(row || {}).forEach((key) => columns.add(key)));
+    if (!columns.size) {
+      for (const column of writable) {
+        const { res } = await restRequest(
+          config,
+          `staff_users?select=${encodeURIComponent(column)}&limit=0`
+        );
+        if (res.ok) columns.add(column);
+      }
+    }
   }
 
-  const linkColumn = detectLinkColumn(columns, rows);
+  let linkColumn = detectLinkColumn(columns, rows);
+  if (!linkColumn) {
+    // Fresh table: find the auth-link column (e.g. user_id) by probing it.
+    for (const candidate of LINK_CANDIDATES) {
+      const { res } = await restRequest(
+        config,
+        `staff_users?select=${encodeURIComponent(candidate)}&limit=0`
+      );
+      if (res.ok) {
+        linkColumn = candidate;
+        columns.add(candidate);
+        break;
+      }
+    }
+  }
   const userId = authUser?.id || null;
   const has = (key) => columns.size === 0 || columns.has(key);
 

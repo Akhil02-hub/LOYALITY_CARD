@@ -107,7 +107,23 @@ function handleStatic(req, res, pathname, search) {
     return;
   }
 
+  // Mirrors the /terms -> /terms.html redirect in vercel.json.
+  if (pathname === '/terms') {
+    res.writeHead(308, { Location: `/terms.html${search}`, 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Moved Permanently');
+    return;
+  }
+
   const rel = pathname.replace(/^\/+/, '');
+
+  // Never expose dotfiles / dot-directories (e.g. .env.local, .git). Check this
+  // before resolving directories so /.git cannot trigger a redirect.
+  if (rel.split('/').some(segment => segment.startsWith('.'))) {
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Not found');
+    return;
+  }
+
   const filePath = resolve(root, rel);
   if (filePath !== root && !filePath.startsWith(root + sep)) {
     res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -118,7 +134,8 @@ function handleStatic(req, res, pathname, search) {
   let target = filePath;
   if (existsSync(filePath) && statSync(filePath).isDirectory()) {
     if (!pathname.endsWith('/')) {
-      res.writeHead(302, { Location: `${pathname}/${search}` });
+      const encoded = pathname.split('/').map(encodeURIComponent).join('/');
+      res.writeHead(302, { Location: `${encoded}/${search}` });
       res.end();
       return;
     }
@@ -126,14 +143,6 @@ function handleStatic(req, res, pathname, search) {
   }
 
   if (!existsSync(target) || !statSync(target).isFile()) {
-    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-    res.end('Not found');
-    return;
-  }
-
-  // Never expose dotfiles / dot-directories (e.g. .env.local secrets).
-  const relTarget = target.slice(root.length + 1).split(sep).join('/');
-  if (relTarget.startsWith('.') || relTarget.includes('/.')) {
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('Not found');
     return;

@@ -23,7 +23,15 @@ const fileEnv = {
   ...readEnvFile(join(root, '.env')),
   ...readEnvFile(join(root, '.env.local')),
 };
-const config = readPublicConfig(fileEnv);
+// Real environment variables (e.g. set in the shell) win over local files.
+const merged = { ...fileEnv };
+for (const key of [
+  'VITE_SUPABASE_URL', 'VITE_SUPABASE_ANON_KEY',
+  'SUPABASE_URL', 'SUPABASE_ANON_KEY',
+]) {
+  if (process.env[key]) merged[key] = process.env[key];
+}
+const config = readPublicConfig(merged);
 const problem = validatePublicConfig(config);
 if (problem) {
   console.error(`[config] ${problem}`);

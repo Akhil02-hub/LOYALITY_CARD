@@ -199,6 +199,18 @@ async function showOnboarding(slug) {
     document.getElementById('screen-onboarding').hidden = false;
     dismissLoader();
 
+    // The button stays disabled until the programme has loaded. handleRegister is
+    // bound once at module load (below), so even an Enter-key submit during loading
+    // is intercepted instead of doing a native POST to the static server.
+    const submitBtn = document.getElementById('reg-submit');
+    if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.removeAttribute('aria-busy');
+        setBtnLabel(submitBtn, 'Join the programme');
+    }
+    const errEl = document.getElementById('reg-error');
+    if (errEl) errEl.hidden = true;
+
     const params = new URLSearchParams(window.location.search);
     state.refCode = params.get('ref') || null;
 
@@ -208,12 +220,7 @@ async function showOnboarding(slug) {
         if (!data) throw new Error('PROGRAMME_NOT_FOUND');
         state.business = data;
         renderBrand(data);
-
-        const form = document.getElementById('register-form');
-        if (form) {
-            form.removeEventListener('submit', handleRegister);
-            form.addEventListener('submit', handleRegister);
-        }
+        if (submitBtn) submitBtn.disabled = false;
         focusScreen('screen-onboarding');
     } catch (err) {
         console.error(err);
@@ -221,7 +228,7 @@ async function showOnboarding(slug) {
         showError(notFound
             ? `No active programme found for "${slug}". Check the ?b= parameter or create a business with that slug.`
             : 'This programme is not available right now.');
-        document.getElementById('reg-submit').disabled = true;
+        if (submitBtn) submitBtn.disabled = true;
         focusScreen('screen-onboarding');
     }
 }
@@ -318,7 +325,9 @@ async function showLogin(context) {
     if (termsEl) termsEl.checked = false;
     if (marketingEl) marketingEl.checked = false;
     const btn = document.getElementById('login-submit-btn');
-    btn.disabled = false;
+    // Stay disabled until the programme has loaded (below), so a fast submit
+    // cannot hit an empty state.business and show a misleading error.
+    btn.disabled = true;
     btn.removeAttribute('aria-busy');
     setBtnLabel(btn, 'Verify and open card');
     dismissLoader();
@@ -374,6 +383,7 @@ async function showLogin(context) {
     const marketingBlock = document.getElementById('login-marketing-consent');
     if (consentBlock) consentBlock.hidden = !isReferral;
     if (marketingBlock) marketingBlock.hidden = !isReferral;
+    btn.disabled = false;
     focusScreen('screen-login');
 }
 
@@ -514,7 +524,8 @@ async function showCard() {
     dismissLoader();
     focusScreen('screen-card');
     await refreshCard();
-    startPolling();
+    // refreshCard() may have opened the first-badge identity gate instead.
+    if (!state.loginContext) startPolling();
 }
 
 let refreshSeq = 0;
@@ -1111,6 +1122,9 @@ function stopPolling() {
 window.addEventListener('pagehide', stopPolling);
 
 // ───────────────────────────── Events ─────────────────────────────
+
+const registerForm = document.getElementById('register-form');
+if (registerForm) registerForm.addEventListener('submit', handleRegister);
 
 const loginForm = document.getElementById('login-form');
 if (loginForm) loginForm.addEventListener('submit', handleLogin);
