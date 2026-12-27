@@ -10,6 +10,24 @@
     <meta name="description" content="Owner and staff dashboard for the Omni.sitee loyalty programme." />
     <link rel="icon" href="data:," />
     <title>Omni.sitee — Admin</title>
+    <script>
+        // Resolve admin assets whether this page is served from /admin/ (project
+        // root), /admin (no trailing slash), /admin/index.html or a sub-path.
+        // The stylesheet is injected here instead of using a static href so the
+        // browser preload scanner cannot request a wrong URL such as /admin.css
+        // before the asset root is known.
+        (function () {
+            var path = location.pathname || '';
+            var match = path.match(/^(.*\/admin)(?:\/(?:index\.html)?)?$/i);
+            var root = match ? match[1] + '/' : './';
+            window.__ADMIN_ASSET_ROOT__ = root;
+
+            var link = document.createElement('link');
+            link.rel = 'stylesheet';
+            link.href = new URL(root + 'admin.css', location.href).href;
+            document.head.appendChild(link);
+        })();
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <script>
@@ -25,7 +43,6 @@
             document.head.appendChild(link);
         })();
     </script>
-    <link rel="stylesheet" href="/admin/admin.css" />
 </head>
 
 <body>
@@ -60,6 +77,22 @@
     <script>
         // Safety nets for slow or failed script loads (classic script, runs even if
         // the ES module never executes).
+        window.__adminBootFailed = function (message) {
+            if (document.documentElement.dataset.ready === '1') return;
+            var loader = document.getElementById('app-loader');
+            if (loader) loader.classList.add('app-loader--done');
+            var dash = document.getElementById('dashboard-screen');
+            if (dash && !dash.hidden) return;
+            var login = document.getElementById('login-screen');
+            if (login) login.hidden = false;
+            var err = document.getElementById('login-error');
+            if (err) {
+                err.textContent = message;
+                err.hidden = false;
+            }
+            var btn = document.getElementById('login-submit');
+            if (btn) btn.disabled = true;
+        };
         window.setTimeout(function () {
             var loader = document.getElementById('app-loader');
             if (!loader || loader.classList.contains('app-loader--done')) return;
@@ -68,21 +101,7 @@
             if (text) text.textContent = 'Still connecting — checking your configuration…';
         }, 10000);
         window.setTimeout(function () {
-            if (document.documentElement.dataset.ready === '1') return;
-            var loader = document.getElementById('app-loader');
-            if (!loader || loader.classList.contains('app-loader--done')) return;
-            loader.classList.add('app-loader--done');
-            var dash = document.getElementById('dashboard-screen');
-            if (dash && !dash.hidden) return;
-            var login = document.getElementById('login-screen');
-            if (login) login.hidden = false;
-            var err = document.getElementById('login-error');
-            if (err) {
-                err.textContent = 'The admin app could not start. Check your connection and refresh the page.';
-                err.hidden = false;
-            }
-            var btn = document.getElementById('login-submit');
-            if (btn) btn.disabled = true;
+            window.__adminBootFailed('The admin app could not start. Check your connection and refresh the page.');
         }, 14000);
     </script>
 
@@ -155,9 +174,10 @@
                         regulars.</p>
                 </header>
 
-                <!-- method="post" + action="#": if admin.js never loads, credentials must never
-                     leak into the URL, history or Referer headers. -->
-                <form id="login-form" class="card-form" method="post" action="#" novalidate>
+                <!-- method="post" + action="#" + onsubmit="return false": if admin.js
+                     never loads, credentials are never sent in the URL, history or
+                     Referer headers and the page never navigates away. -->
+                <form id="login-form" class="card-form" method="post" action="#" onsubmit="return false" novalidate>
                     <div class="field">
                         <label for="login-email">Email address</label>
                         <div class="input-shell">
@@ -204,7 +224,7 @@
                             </button>
                         </div>
                     </div>
-                    <button type="submit" class="btn btn--primary btn--block btn--glow" id="login-submit">
+                    <button type="submit" class="btn btn--primary btn--block btn--glow" id="login-submit" disabled>
                         <span class="btn-label">Sign in to dashboard</span>
                         <svg class="btn-arrow" viewBox="0 0 24 24" width="18" height="18" fill="none"
                             stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
@@ -690,7 +710,7 @@
 
     <!-- Confirm / reason dialog -->
     <dialog id="action-dialog" class="modal" aria-labelledby="dialog-title" aria-describedby="dialog-message">
-        <form class="modal__card" id="dialog-form" novalidate>
+        <form class="modal__card" id="dialog-form" onsubmit="return false" novalidate>
             <div class="modal__icon" id="dialog-icon" aria-hidden="true">?</div>
             <h2 class="modal__title" id="dialog-title">Confirm</h2>
             <p class="modal__message" id="dialog-message"></p>
@@ -712,7 +732,21 @@
         <span id="toast-text"></span>
     </div>
 
-    <script type="module" src="/admin/admin.js"></script>
+    <script>
+        // Inject the ES module using the same resolved root as the stylesheet, so
+        // /admin (no trailing slash) does not try to load /admin.js from the root.
+        (function () {
+            var script = document.createElement('script');
+            script.type = 'module';
+            script.src = new URL(window.__ADMIN_ASSET_ROOT__ + 'admin.js', location.href).href;
+            script.addEventListener('error', function () {
+                if (window.__adminBootFailed) {
+                    window.__adminBootFailed('Could not load the admin app files. Check your connection and refresh the page.');
+                }
+            });
+            document.body.appendChild(script);
+        })();
+    </script>
 </body>
 
 </html>

@@ -11,9 +11,9 @@
         admin_claim_account and opens the dashboard.
    =═══════════════════════════════════════════════════════════════ */
 
-import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+import { createClient } from '../vendor/supabase.js';
 
-const QR_SCRIPT_URL = 'https://cdn.jsdelivr.net/npm/qrcode@1.5.1/build/qrcode.min.js';
+const QR_SCRIPT_URL = new URL('../vendor/qrcode.min.js', import.meta.url).href;
 const OWNER_VIEWS = new Set(['staff', 'audit']);
 
 let supabase = null;
@@ -902,7 +902,9 @@ function renderCustomerSiteQr() {
     return;
   }
 
-  const customerUrl = new URL(`../index.html?b=${encodeURIComponent(slug)}`, window.location.href).href;
+  // Resolve against the document base so a <base> injected for "/admin" (no
+  // trailing slash) or a sub-path deployment still points at the customer site.
+  const customerUrl = new URL(`../index.html?b=${encodeURIComponent(slug)}`, document.baseURI || window.location.href).href;
   state.customerUrl = customerUrl;
   if (urlEl) urlEl.textContent = customerUrl;
   const copyBtn = $('copy-site-url');

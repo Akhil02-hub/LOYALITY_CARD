@@ -82,6 +82,13 @@ if (!existsSync(adminDir)) {
 }
 cpSync(adminDir, join(dist, 'admin'), { recursive: true });
 
+const vendorDir = join(root, 'vendor');
+if (!existsSync(vendorDir)) {
+  console.error('[build] Required folder missing: vendor/ (run "npm run vendor")');
+  process.exit(1);
+}
+cpSync(vendorDir, join(dist, 'vendor'), { recursive: true });
+
 // Primary static config (served by every host, including dotfile-blocking ones).
 const configJson = JSON.stringify(publicConfigJson(config), null, 2) + '\n';
 writeFileSync(join(dist, 'config.json'), configJson, 'utf8');
@@ -96,6 +103,6 @@ const envFile = [
 ].join('\n');
 writeFileSync(join(dist, '.env'), envFile, 'utf8');
 
-const copied = [...staticFiles, 'admin/', 'config.json', '.env (generated)'];
+const copied = [...staticFiles, 'admin/', 'vendor/', 'config.json', '.env (generated)'];
 console.log(`[build] dist/ ready (${copied.join(', ')}).`);
 console.log(`[build] Output: ${relative(root, dist)}`);

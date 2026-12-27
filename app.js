@@ -7,7 +7,7 @@
  * Recovery happens only through phone-based re-registration.
  */
 
-import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+import { createClient } from './vendor/supabase.js';
 
 // ───────────────────────────── Config ─────────────────────────────
 
@@ -205,8 +205,8 @@ async function showOnboarding(slug) {
     const submitBtn = document.getElementById('reg-submit');
     if (submitBtn) {
         submitBtn.disabled = true;
-        submitBtn.removeAttribute('aria-busy');
-        setBtnLabel(submitBtn, 'Join the programme');
+        submitBtn.setAttribute('aria-busy', 'true');
+        setBtnLabel(submitBtn, 'Loading programme…');
     }
     const errEl = document.getElementById('reg-error');
     if (errEl) errEl.hidden = true;
@@ -220,7 +220,11 @@ async function showOnboarding(slug) {
         if (!data) throw new Error('PROGRAMME_NOT_FOUND');
         state.business = data;
         renderBrand(data);
-        if (submitBtn) submitBtn.disabled = false;
+        if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.removeAttribute('aria-busy');
+            setBtnLabel(submitBtn, 'Join the programme');
+        }
         focusScreen('screen-onboarding');
     } catch (err) {
         console.error(err);
@@ -228,7 +232,11 @@ async function showOnboarding(slug) {
         showError(notFound
             ? `No active programme found for "${slug}". Check the ?b= parameter or create a business with that slug.`
             : 'This programme is not available right now.');
-        if (submitBtn) submitBtn.disabled = true;
+        if (submitBtn) {
+            submitBtn.disabled = true;
+            submitBtn.removeAttribute('aria-busy');
+            setBtnLabel(submitBtn, 'Join the programme');
+        }
         focusScreen('screen-onboarding');
     }
 }
@@ -325,11 +333,12 @@ async function showLogin(context) {
     if (termsEl) termsEl.checked = false;
     if (marketingEl) marketingEl.checked = false;
     const btn = document.getElementById('login-submit-btn');
+    const idleLabel = context === 'referral' ? 'Join and open card' : 'Verify and open card';
     // Stay disabled until the programme has loaded (below), so a fast submit
     // cannot hit an empty state.business and show a misleading error.
     btn.disabled = true;
-    btn.removeAttribute('aria-busy');
-    setBtnLabel(btn, 'Verify and open card');
+    btn.setAttribute('aria-busy', 'true');
+    setBtnLabel(btn, 'Loading programme…');
     dismissLoader();
 
     if (!state.business) {
@@ -346,7 +355,11 @@ async function showLogin(context) {
                 ? `No active programme found for "${slug}". Check the ?b= parameter.`
                 : 'This programme is not available right now.');
             const submitBtn = document.getElementById('login-submit-btn');
-            if (submitBtn) submitBtn.disabled = true;
+            if (submitBtn) {
+                submitBtn.disabled = true;
+                submitBtn.removeAttribute('aria-busy');
+                setBtnLabel(submitBtn, idleLabel);
+            }
             focusScreen('screen-login');
             return;
         }
@@ -384,6 +397,7 @@ async function showLogin(context) {
     if (consentBlock) consentBlock.hidden = !isReferral;
     if (marketingBlock) marketingBlock.hidden = !isReferral;
     btn.disabled = false;
+    btn.removeAttribute('aria-busy');
     focusScreen('screen-login');
 }
 

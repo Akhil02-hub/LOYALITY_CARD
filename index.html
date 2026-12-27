@@ -110,9 +110,12 @@
                         <p class="brand-sub" id="onboarding-sub">Collect 6 stamps. Get rewarded.</p>
                     </header>
 
-                    <!-- method="post" + action="#": if app.js never loads, the browser must not
-                         GET the phone number into the URL, history or Referer headers. -->
-                    <form id="register-form" class="card-form" method="post" action="#" novalidate>
+                    <!-- method="post" + action="#" + onsubmit="return false": if app.js
+                         never loads, the browser never navigates (so the phone number can
+                         never leak into the URL, history or Referer headers) and the form
+                         never reloads the page. -->
+                    <form id="register-form" class="card-form" method="post" action="#"
+                        onsubmit="return false" novalidate>
                         <div class="field">
                             <label for="reg-name">Your name</label>
                             <div class="input-shell">
@@ -152,7 +155,7 @@
                             <span class="consent__box" aria-hidden="true"></span>
                             <span class="consent__text">Send me occasional offers (optional).</span>
                         </label>
-                        <button type="submit" class="btn btn--primary" id="reg-submit">
+                        <button type="submit" class="btn btn--primary" id="reg-submit" disabled>
                             <span class="btn-label">Join the programme</span>
                             <svg class="btn-arrow" viewBox="0 0 24 24" width="18" height="18" fill="none"
                                 stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
@@ -219,7 +222,8 @@
                             card.</p>
                     </header>
 
-                    <form id="login-form" class="card-form" method="post" action="#" novalidate>
+                    <form id="login-form" class="card-form" method="post" action="#"
+                        onsubmit="return false" novalidate>
                         <div class="field">
                             <label for="login-name">Your name</label>
                             <div class="input-shell">
@@ -261,7 +265,7 @@
                             <span class="consent__box" aria-hidden="true"></span>
                             <span class="consent__text">Send me occasional offers (optional).</span>
                         </label>
-                        <button type="submit" class="btn btn--primary" id="login-submit-btn">
+                        <button type="submit" class="btn btn--primary" id="login-submit-btn" disabled>
                             <span class="btn-label">Verify and open card</span>
                             <svg class="btn-arrow" viewBox="0 0 24 24" width="18" height="18" fill="none"
                                 stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
