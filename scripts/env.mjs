@@ -1,4 +1,4 @@
-/* Shared env-file helpers for build / config / local dev scripts.
+/* Shared env-file helpers for local dev / build scripts.
  * No dependencies so they work on plain Node 20+.
  */
 
@@ -64,34 +64,4 @@ export function loadEnvFiles(dir, files = ['.env', '.env.local'], target = proce
     if (target[key] === undefined) target[key] = value;
   }
   return merged;
-}
-
-/** The two public Supabase values (safe for browsers). */
-export function readPublicConfig(env = process.env) {
-  return {
-    url: String(env.VITE_SUPABASE_URL || env.SUPABASE_URL || '').trim().replace(/\/+$/, ''),
-    anonKey: String(env.VITE_SUPABASE_ANON_KEY || env.SUPABASE_ANON_KEY || '').trim(),
-  };
-}
-
-/** Returns a human-readable error for invalid public config, or null when valid. */
-export function validatePublicConfig({ url, anonKey }) {
-  if (!url || !anonKey) {
-    return 'Missing VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY. Add them to .env (or Vercel environment variables).';
-  }
-  if (!/^https?:\/\//i.test(url)) {
-    return 'VITE_SUPABASE_URL must start with http:// or https://.';
-  }
-  if (/\s/.test(url) || /\s/.test(anonKey) || /[\r\n]/.test(anonKey)) {
-    return 'Public Supabase config contains whitespace — check the env values.';
-  }
-  return null;
-}
-
-/** Serializable public config object written to config.json / returned by API. */
-export function publicConfigJson({ url, anonKey }) {
-  return {
-    VITE_SUPABASE_URL: url,
-    VITE_SUPABASE_ANON_KEY: anonKey,
-  };
 }

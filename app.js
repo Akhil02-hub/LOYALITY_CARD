@@ -7,89 +7,51 @@
  * Recovery happens only through phone-based re-registration.
  */
 
-import { createClient } from './vendor/supabase.js';
+// ───────────────────────────── API ─────────────────────────────
 
-// ───────────────────────────── Config ─────────────────────────────
+const API_URL = '/api/customer';
 
-async function loadEnv() {
-    // config.json is the primary source because static hosts (VS Code Live Server,
-    // GitHub Pages, etc.) often refuse to serve dotfiles like /.env. On Vercel the
-    // build writes dist/config.json from project env vars, and /api/config returns
-    // the same public values as a final fallback. .env remains supported for hosts
-    // that do serve it.
-    const candidates = ['./config.json', '/config.json', '/api/config', './.env', '/.env', '../.env'];
-    for (const path of candidates) {
-        try {
-            // A hanging server on /.env would leave boot() pending forever and no
-            // screen would ever be shown. Time each candidate out after 5 s.
-            const ac = new AbortController();
-            const timer = setTimeout(() => ac.abort(), 5000);
-            let res;
-            try {
-                res = await fetch(path, { cache: 'no-store', signal: ac.signal });
-            } finally {
-                clearTimeout(timer);
-            }
-            if (!res.ok) continue;
-            const text = (await res.text()).replace(/^\uFEFF/, '');
-            if (!text) continue;
-
-            // config.json / /api/config return JSON with the two public keys.
-            if (text.trimStart().startsWith('{')) {
-                try {
-                    const json = JSON.parse(text);
-                    const fromApi = {
-                        VITE_SUPABASE_URL: String(json?.VITE_SUPABASE_URL || '').trim(),
-                        VITE_SUPABASE_ANON_KEY: String(json?.VITE_SUPABASE_ANON_KEY || '').trim(),
-                    };
-                    if (fromApi.VITE_SUPABASE_URL && fromApi.VITE_SUPABASE_ANON_KEY) return fromApi;
-                } catch { /* not JSON — keep looking */ }
-                continue;
-            }
-
-            // A 200 with an HTML error page is not an env file — keep looking.
-            if (/^\s*</.test(text)) continue;
-
-            const env = {};
-            text.split(/\r?\n/).forEach(line => {
-                let t = line.trim();
-                if (!t || t.startsWith('#')) return;
-                if (t.startsWith('export ')) t = t.slice(7).trim();
-
-                const i = t.indexOf('=');
-                if (i < 0) return;
-
-                const key = t.slice(0, i).trim();
-                let value = t.slice(i + 1).trim();
-
-                // Unquoted value may carry an inline comment: KEY=value # note
-                if (!/^["']/.test(value)) {
-                    const hash = value.indexOf(' #');
-                    if (hash >= 0) value = value.slice(0, hash).trim();
-                }
-
-                // Strip matching surrounding quotes: KEY="value" / KEY='value'
-                const quote = value[0];
-                if ((quote === '"' || quote === "'") && value.length >= 2 && value.endsWith(quote)) {
-                    value = value.slice(1, -1);
-                }
-
-                env[key] = value;
-            });
-
-            if (env.VITE_SUPABASE_URL && env.VITE_SUPABASE_ANON_KEY) return env;
-        } catch { /* try next */ }
+/**
+ * Call the customer API. Successful responses return parsed JSON; failures throw
+ * an Error carrying the server's error code (err.code) and HTTP status.
+ */
+async function api(action, { method = 'POST', params = {}, body } = {}) {
+    const qs = new URLSearchParams({ action, ...params });
+    const init = {
+        method,
+        cache: 'no-store',
+        headers: { Accept: 'application/json' },
+    };
+    if (method !== 'GET' && method !== 'HEAD') {
+        init.headers['Content-Type'] = 'application/json';
+        init.body = JSON.stringify(body ?? {});
     }
-    throw new Error('Environment configuration not found (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY). Run "npm run config" to regenerate config.json, or deploy on Vercel.');
+
+    let res;
+    try {
+        res = await fetch(`${API_URL}?${qs.toString()}`, init);
+    } catch {
+        const err = new Error('Could not reach the server. Check your connection and try again.');
+        err.code = 'NETWORK_ERROR';
+        throw err;
+    }
+
+    let payload = null;
+    try { payload = await res.json(); } catch { /* non-JSON error page */ }
+    if (!res.ok) {
+        const err = new Error(String(payload?.message || payload?.error || `Request failed (${res.status}).`));
+        err.code = String(payload?.error || 'REQUEST_FAILED');
+        err.status = res.status;
+        throw err;
+    }
+    return payload;
 }
 
-// Top-level await aborts module evaluation if loadEnv() throws, so the client is
-// created inside boot() and every failure is surfaced through showFatalError().
-let supabase = null;
+function isApiError(err, code) {
+    return err?.code === code || String(err?.message || '').includes(code);
+}
 
 async function boot() {
-    const env = await loadEnv();
-    supabase = createClient(env.VITE_SUPABASE_URL, env.VITE_SUPABASE_ANON_KEY);
     await init();
 }
 
@@ -141,6 +103,7 @@ const state = {
     pendingBalance: 0,
     pendingRequest: false,
     lastRequest: null,
+    inactive: false,
 };
 
 // ───────────────────────────── Boot ─────────────────────────────
@@ -215,8 +178,7 @@ async function showOnboarding(slug) {
     state.refCode = params.get('ref') || null;
 
     try {
-        const { data, error } = await supabase.rpc('customer_get_programme', { p_slug: slug });
-        if (error) throw error;
+        const data = await api('programme', { method: 'GET', params: { slug } });
         if (!data) throw new Error('PROGRAMME_NOT_FOUND');
         state.business = data;
         renderBrand(data);
@@ -228,7 +190,7 @@ async function showOnboarding(slug) {
         focusScreen('screen-onboarding');
     } catch (err) {
         console.error(err);
-        const notFound = String(err?.message || '').includes('PROGRAMME_NOT_FOUND');
+        const notFound = isApiError(err, 'PROGRAMME_NOT_FOUND');
         showError(notFound
             ? `No active programme found for "${slug}". Check the ?b= parameter or create a business with that slug.`
             : 'This programme is not available right now.');
@@ -280,14 +242,15 @@ async function handleRegister(e) {
     setBtnLabel(btn, 'Joining…');
 
     try {
-        const { data, error } = await supabase.rpc('customer_register', {
-            p_slug: state.business.slug,
-            p_name: name,
-            p_phone: phone,
-            p_marketing: marketing,
-            p_referral_code: state.refCode,
+        const data = await api('register', {
+            body: {
+                slug: state.business.slug,
+                name,
+                phone,
+                marketing_consent: marketing,
+                referral_code: state.refCode,
+            },
         });
-        if (error) throw error;
         if (!data?.card_token) throw new Error('Registration failed');
 
         // PERMANENT: stored forever, never cleared
@@ -301,7 +264,8 @@ async function handleRegister(e) {
         await showCard();
     } catch (err) {
         console.error(err);
-        showError('Could not join. Please try again.');
+        const known = err?.status && err.status < 500 && err.code !== 'NETWORK_ERROR';
+        showError(known ? err.message : 'Could not join. Please try again.');
         btn.disabled = false;
         btn.removeAttribute('aria-busy');
         setBtnLabel(btn, 'Join the programme');
@@ -312,7 +276,8 @@ function showError(msg) {
     const el = document.getElementById('reg-error');
     if (!el) return;
     el.hidden = false;
-    requestAnimationFrame(() => { el.textContent = msg; });
+    el.textContent = msg;
+    requestAnimationFrame(() => { if (!el.hidden) el.textContent = msg; });
 }
 
 async function showLogin(context) {
@@ -344,13 +309,12 @@ async function showLogin(context) {
     if (!state.business) {
         const slug = new URL(window.location.href).searchParams.get('b') || 'default';
         try {
-            const { data, error } = await supabase.rpc('customer_get_programme', { p_slug: slug });
-            if (error) throw error;
+            const data = await api('programme', { method: 'GET', params: { slug } });
             if (!data) throw new Error('PROGRAMME_NOT_FOUND');
             state.business = data;
         } catch (err) {
             console.error(err);
-            const notFound = String(err?.message || '').includes('PROGRAMME_NOT_FOUND');
+            const notFound = isApiError(err, 'PROGRAMME_NOT_FOUND');
             showLoginError(notFound
                 ? `No active programme found for "${slug}". Check the ?b= parameter.`
                 : 'This programme is not available right now.');
@@ -431,14 +395,15 @@ async function handleLogin(e) {
 
             const marketingEl = document.getElementById('login-marketing');
 
-            const { data, error } = await supabase.rpc('customer_register', {
-                p_slug: state.business.slug,
-                p_name: name,
-                p_phone: phone,
-                p_marketing: !!(marketingEl && marketingEl.checked),
-                p_referral_code: referralCode,
+            const data = await api('register', {
+                body: {
+                    slug: state.business.slug,
+                    name,
+                    phone,
+                    marketing_consent: !!(marketingEl && marketingEl.checked),
+                    referral_code: referralCode,
+                },
             });
-            if (error) throw error;
             if (!data?.card_token) throw new Error('LOGIN_FAILED');
 
             localStorage.setItem(STORAGE_KEY, data.card_token);
@@ -454,11 +419,12 @@ async function handleLogin(e) {
             document.getElementById('screen-login').hidden = true;
             await showCard();
         } else {
-            // Phone is the credential; the typed name is forwarded so the backend can
-            // actually verify the identity the UI promises (see rpcCustomerLogin).
-            const result = await rpcCustomerLogin(state.token, phone, name);
-            if (result.error) throw result.error;
-            if (!result.data?.customer_id) throw new Error('LOGIN_FAILED');
+            // Phone is the credential; the typed name is verified too so a leaked token
+            // cannot be opened by someone who only knows the phone number.
+            const result = await api('login', {
+                body: { token: state.token, phone, name },
+            });
+            if (!result?.customer_id) throw new Error('LOGIN_FAILED');
 
             localStorage.setItem(verifiedKey(), '1');
             document.getElementById('screen-login').hidden = true;
@@ -467,12 +433,19 @@ async function handleLogin(e) {
     } catch (err) {
         console.error(err);
         const msg = String(err?.message || '');
-        if (msg.includes('REFERRAL_MISSING')) {
+        const code = String(err?.code || '');
+        if (msg.includes('REFERRAL_MISSING') || code === 'REFERRAL_MISSING') {
             showLoginError('This referral link is invalid or expired. Ask your friend to resend it.');
-        } else if (msg.includes('TERMS_REQUIRED')) {
+        } else if (msg.includes('TERMS_REQUIRED') || code === 'TERMS_REQUIRED') {
             showLoginError('Please accept the terms to continue.');
-        } else if (msg.includes('LOGIN_MISMATCH') || msg.includes('CARD_NOT_FOUND') || msg.includes('NAME_MISMATCH')) {
+        } else if (code === 'REFERRAL_INVALID') {
+            showLoginError('This referral link is invalid or expired. Ask your friend to resend it.');
+        } else if (code === 'PHONE_EXISTS') {
+            showLoginError(err.message || 'This mobile number is already registered. Ask staff for help.');
+        } else if (code === 'LOGIN_MISMATCH' || code === 'NAME_MISMATCH' || code === 'CARD_NOT_FOUND') {
             showLoginError('Those details do not match this card.');
+        } else if (err?.status && err.status < 500 && code !== 'NETWORK_ERROR' && err.message) {
+            showLoginError(err.message);
         } else {
             showLoginError('Could not sign in. Please try again.');
         }
@@ -482,43 +455,12 @@ async function handleLogin(e) {
     }
 }
 
-/**
- * customer_login historically accepted only (p_token, p_phone). We now also send the
- * typed name so it can be verified server-side. If the deployed RPC has not been
- * migrated yet (PostgREST PGRST202 / "function not found"), we retry without p_name
- * so the customer is never locked out of a permanent card.
- */
-async function rpcCustomerLogin(token, phone, name) {
-    const withName = await supabase.rpc('customer_login', {
-        p_token: token,
-        p_phone: phone,
-        p_name: name,
-    });
-
-    if (!withName.error) return withName;
-
-    const error = withName.error || {};
-    const message = String(error.message || '');
-    // PostgREST reports a missing overload as code PGRST202; the code can live on
-    // error.code rather than in the message text, so check both forms. A broad
-    // /p_name/ match would fire the fallback on unrelated errors that merely
-    // mention the parameter, silently skipping name verification.
-    const schemaDrift = error.code === 'PGRST202'
-        || /PGRST202/i.test(message)
-        || /could not find the function/i.test(message);
-    if (!schemaDrift) return withName;
-
-    return supabase.rpc('customer_login', {
-        p_token: token,
-        p_phone: phone,
-    });
-}
-
 function showLoginError(msg) {
     const el = document.getElementById('login-form-error');
     if (el) {
         el.hidden = false;
-        requestAnimationFrame(() => { el.textContent = msg; });
+        el.textContent = msg;
+        requestAnimationFrame(() => { if (!el.hidden) el.textContent = msg; });
     }
     const btn = document.getElementById('login-submit-btn');
     if (btn) {
@@ -539,7 +481,36 @@ async function showCard() {
     focusScreen('screen-card');
     await refreshCard();
     // refreshCard() may have opened the first-badge identity gate instead.
-    if (!state.loginContext) startPolling();
+    if (!state.loginContext && !state.inactive) startPolling();
+}
+
+function showInactiveCard() {
+    state.inactive = true;
+    state.pendingRequest = false;
+    stopPolling();
+    if (requestWatchTimer) {
+        clearInterval(requestWatchTimer);
+        requestWatchTimer = null;
+    }
+    const banner = document.getElementById('reward-banner');
+    if (banner) banner.hidden = true;
+    const progressEl = document.getElementById('card-progress-text');
+    if (progressEl) progressEl.textContent = 'This loyalty card is inactive. Please contact the business.';
+    const hintEl = document.getElementById('card-hint');
+    if (hintEl) hintEl.textContent = '';
+    const btn = document.getElementById('request-stamp-btn');
+    if (btn) {
+        btn.disabled = true;
+        setBtnLabel(btn, 'Card inactive');
+    }
+    const status = document.getElementById('request-status');
+    if (status) status.textContent = '';
+    const grid = document.getElementById('stamp-grid');
+    if (grid) {
+        grid.dataset.sig = '';
+        grid.textContent = '';
+    }
+    toast('This loyalty card is inactive. Please contact the business.');
 }
 
 let refreshSeq = 0;
@@ -550,11 +521,11 @@ async function refreshCard() {
     // back or replay an animation.
     const seq = ++refreshSeq;
     try {
-        const { data, error } = await supabase.rpc('customer_get_card', { p_token: state.token });
+        const data = await api('card', { body: { token: state.token } });
         if (seq !== refreshSeq) return;
-        if (error) throw error;
         if (!data || !data.business || !data.customer) throw new Error('CARD_DATA_INCOMPLETE');
 
+        state.inactive = false;
         const prevBalance = state.balance;
         const prevReward = !!state.reward;
         const nextBalance = Number(data.balance) || 0;
@@ -602,6 +573,10 @@ async function refreshCard() {
         state.hasLoadedOnce = true;
     } catch (err) {
         if (seq !== refreshSeq) return;
+        if (err?.code === 'CUSTOMER_INACTIVE') {
+            showInactiveCard();
+            return;
+        }
         console.error(err);
         toast('Could not refresh your card.');
     }
@@ -787,10 +762,10 @@ function renderReferral() {
         return;
     }
 
-    // state.business may be stale if the device previously loaded a different
-    // programme and the RPC payload has not refreshed yet. Re-read the slug from the
-    // URL so the generated referral link always points at the current business.
-    const slug = new URL(window.location.href).searchParams.get('b') || state.business?.slug || '';
+    // The card payload's business slug is authoritative for this card. Using
+    // the ?b= URL parameter here could build a referral link for the wrong
+    // business if a stored card was opened with a mismatched query string.
+    const slug = state.business?.slug || new URL(window.location.href).searchParams.get('b') || '';
     const url = `${window.location.origin}${window.location.pathname}?b=${encodeURIComponent(slug)}&ref=${encodeURIComponent(code)}`;
     if (linkEl.value !== url) linkEl.value = url;
 
@@ -854,8 +829,7 @@ async function requestStamp() {
     if (status) status.textContent = '';
 
     try {
-        const { error } = await supabase.rpc('customer_request_stamp', { p_token: state.token });
-        if (error) throw error;
+        await api('request', { body: { token: state.token } });
         state.pendingRequest = true;
         toast('Request sent to staff');
         haptic(10);
@@ -863,15 +837,18 @@ async function requestStamp() {
         watchRequestResolution();
     } catch (err) {
         console.error(err);
+        const code = String(err?.code || '');
         const msg = String(err?.message || '');
-        if (msg.includes('REQUEST_PENDING')) {
+        if (code === 'REQUEST_PENDING' || msg.includes('REQUEST_PENDING')) {
             state.pendingRequest = true;
             renderRequestSection();
             watchRequestResolution();
-        } else if (msg.includes('CYCLE_COMPLETE')) {
+        } else if (code === 'CYCLE_COMPLETE' || msg.includes('CYCLE_COMPLETE')) {
             if (status) status.textContent = 'Reward ready — ask staff to redeem it.';
             btn.disabled = true;
             setBtnLabel(btn, 'Reward ready');
+        } else if (code === 'CUSTOMER_INACTIVE') {
+            showInactiveCard();
         } else {
             if (status) status.textContent = 'Could not send the request. Please try again.';
             btn.disabled = false;
@@ -887,13 +864,13 @@ function watchRequestResolution() {
     requestWatchCount = 0;
     requestWatchTimer = setInterval(async () => {
         requestWatchCount++;
-        if (!state.token || state.loginContext || !state.pendingRequest) {
+        if (!state.token || state.loginContext || !state.pendingRequest || state.inactive) {
             clearInterval(requestWatchTimer);
             requestWatchTimer = null;
             return;
         }
         await refreshCard();
-        if (!state.pendingRequest || requestWatchCount >= 10) {
+        if (!state.pendingRequest || state.inactive || requestWatchCount >= 10) {
             clearInterval(requestWatchTimer);
             requestWatchTimer = null;
         }
@@ -1121,7 +1098,7 @@ function toast(msg) {
 function startPolling() {
     if (state.pollTimer) return;
     state.pollTimer = setInterval(() => {
-        if (document.visibilityState === 'visible' && state.token && !state.loginContext) {
+        if (document.visibilityState === 'visible' && state.token && !state.loginContext && !state.inactive) {
             refreshCard();
         }
     }, 15000);
@@ -1196,7 +1173,7 @@ document.addEventListener('click', async (e) => {
 });
 
 document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && state.token && !state.loginContext) {
+    if (document.visibilityState === 'visible' && state.token && !state.loginContext && !state.inactive) {
         startPolling();
         refreshCard();
     }
@@ -1208,7 +1185,7 @@ document.addEventListener('visibilitychange', () => {
 // and refreshing again there would just double the first customer_get_card call.
 window.addEventListener('pageshow', (event) => {
     if (!event.persisted) return;
-    if (state.token && !state.loginContext) {
+    if (state.token && !state.loginContext && !state.inactive) {
         startPolling();
         refreshCard();
     }
@@ -1332,6 +1309,7 @@ function applyBrandTheme(b) {
     setLogo(document.getElementById('login-logo'), b?.logo_url);
     setLogo(document.getElementById('card-logo'), b?.logo_url);
     if (b?.accent_color) applyBrandColor(b.accent_color);
+    else resetBrandColor();
     return name;
 }
 
@@ -1357,6 +1335,22 @@ function channelHex(v) {
 function mixWithBlack(rgb, amount) {
     const k = 1 - Math.max(0, Math.min(1, amount));
     return `#${channelHex(rgb.r * k)}${channelHex(rgb.g * k)}${channelHex(rgb.b * k)}`;
+}
+
+const BRAND_VARS = [
+    '--brand', '--brand-rgb', '--brand-deep', '--brand-ink', '--brand-ink-rgb',
+    '--brand-ink-soft', '--brand-line', '--gold-bright',
+];
+
+/**
+ * Clear an accent palette applied earlier (e.g. when switching from a business
+ * that has an accent_color to one that uses the stylesheet default).
+ */
+function resetBrandColor() {
+    const root = document.documentElement.style;
+    BRAND_VARS.forEach(name => root.removeProperty(name));
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', '#0F2A21');
 }
 
 /**
@@ -1483,14 +1477,6 @@ function showFatalError(message) {
     dismissLoader();
     let shown = false;
 
-    ['reg-error', 'login-form-error'].forEach(id => {
-        const el = document.getElementById(id);
-        if (!el) return;
-        el.textContent = text;
-        el.hidden = false;
-        shown = true;
-    });
-
     // If the failure happened before any screen was revealed, reveal one — otherwise
     // the user is staring at an empty page with only a console error.
     const screens = ['screen-onboarding', 'screen-login', 'screen-card']
@@ -1498,6 +1484,20 @@ function showFatalError(message) {
         .filter(Boolean);
     if (screens.length && screens.every(el => el.hidden)) {
         screens[0].hidden = false;
+    }
+
+    // Only fill the error slot belonging to the screen the user can actually see.
+    // Filling every error element leaves stale text behind hidden screens, which
+    // reappears later when that screen is shown.
+    const visible = screens.find(el => !el.hidden);
+    const errorId = visible?.id === 'screen-login' ? 'login-form-error'
+        : visible?.id === 'screen-onboarding' ? 'reg-error'
+        : null;
+    const el = errorId ? document.getElementById(errorId) : null;
+    if (el) {
+        el.textContent = text;
+        el.hidden = false;
+        shown = true;
     }
 
     const submit = document.getElementById('reg-submit');

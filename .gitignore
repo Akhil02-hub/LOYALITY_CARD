@@ -1,17 +1,15 @@
-# ── Environment ──────────────────────────────────────────────────────────────
-# Local secrets. config.json (public Supabase URL + anon key only) is committed
-# so static hosts like VS Code Live Server work; regenerate it with `npm run config`.
-# On Vercel, set values in Project → Settings → Environment Variables instead
-# (the build step writes the public values into the output).
+# ── Environment ───────────────────────────────────────────────────────────────
+# Local secrets (DB URL, admin credentials). Copy .env.example to .env.local.
+# On Vercel, set values in Project → Settings → Environment Variables instead.
 .env
 .env.*
 !.env.example
 env.txt
 
-# ── Vercel ───────────────────────────────────────────────────────────────────
+# ── Vercel ────────────────────────────────────────────────────────────────────
 .vercel
 
-# ── Dependencies & logs ──────────────────────────────────────────────────────
+# ── Dependencies & logs ───────────────────────────────────────────────────────
 node_modules/
 dist/
 npm-debug.log*
@@ -20,7 +18,7 @@ yarn-error.log*
 pnpm-debug.log*
 *.log
 
-# ── OS / editor junk ─────────────────────────────────────────────────────────
+# ── OS / editor junk ──────────────────────────────────────────────────────────
 .DS_Store
 Thumbs.db
 desktop.ini

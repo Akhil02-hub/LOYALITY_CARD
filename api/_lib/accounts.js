@@ -1,24 +1,11 @@
-/* Owner & staff accounts read from environment variables (server-side only).
- *
- *   OWNER_EMAIL, OWNER_PASSWORD, OWNER_NAME (optional)
- *   STAFF_1_EMAIL, STAFF_1_PASSWORD, STAFF_1_NAME (optional), STAFF_1_CAN_APPROVE (optional)
- *   STAFF_2_EMAIL, …
- *
- * Any number of numbered staff slots is supported. Slots are read in numeric
- * order (STAFF_1, STAFF_2, … STAFF_10), and the first account for a given email
- * wins (owner first).
+/**
+ * Owner/staff accounts come from environment variables only. Passwords are
+ * never stored in the database: /api/admin verifies the credentials against
+ * these values and creates a server-side session row in admin_sessions.
  */
 
 import { createHash, timingSafeEqual } from 'node:crypto';
 
-/** Tag stored in Supabase Auth app_metadata so env-managed users can be told apart. */
-export const MANAGED_TAG = 'loyal-env';
-
-/**
- * Built-in default owner login, used only when neither OWNER_EMAIL nor
- * OWNER_PASSWORD is configured. Set real values in Vercel environment variables
- * before going live — these defaults are public and easy to guess.
- */
 export const DEFAULT_OWNER_EMAIL = 'owner@gmail.com';
 export const DEFAULT_OWNER_PASSWORD = 'owner123';
 
@@ -34,11 +21,6 @@ export function defaultName(email) {
     .slice(0, 60);
 }
 
-/**
- * Parse all configured accounts from an env object. Incomplete entries
- * (missing email or password) are ignored so a half-filled slot never creates
- * an account with an empty password.
- */
 export function readAccounts(env = process.env) {
   const accounts = [];
   const seen = new Set();
@@ -63,7 +45,6 @@ export function readAccounts(env = process.env) {
   const ownerPassword = String(env.OWNER_PASSWORD ?? '');
   const ownerName = String(env.OWNER_NAME ?? '').trim();
   if (ownerEmail || ownerPassword) {
-    // Env values are the source of truth; a half-filled pair is ignored by add().
     add({
       email: ownerEmail,
       password: ownerPassword,
@@ -72,9 +53,9 @@ export function readAccounts(env = process.env) {
       role: 'owner',
       canApprove: true,
     });
-  } else {
-    // Nothing configured: fall back to the built-in default owner so the
-    // dashboard is usable out of the box. Override in production.
+  } else if (env.NODE_ENV !== 'production') {
+    // Built-in fallback is for local development only; production must set
+    // OWNER_EMAIL and OWNER_PASSWORD explicitly.
     add({
       email: DEFAULT_OWNER_EMAIL,
       password: DEFAULT_OWNER_PASSWORD,
@@ -87,7 +68,7 @@ export function readAccounts(env = process.env) {
 
   const slots = new Set();
   for (const key of Object.keys(env)) {
-    const match = /^STAFF_(\d+)_EMAIL$/.exec(key);
+    const match = /^STAFF_([1-9]\d*)_EMAIL$/.exec(key);
     if (match) slots.add(Number(match[1]));
   }
 
@@ -101,7 +82,6 @@ export function readAccounts(env = process.env) {
         password: env[`STAFF_${n}_PASSWORD`],
         name: env[`STAFF_${n}_NAME`],
         role: 'staff',
-        // Default true; only an explicit false/0/no disables stamp approval.
         canApprove: !['false', '0', 'no', 'off'].includes(canApproveRaw),
       });
     });
@@ -115,7 +95,6 @@ export function findAccount(accounts, email) {
   return accounts.find((account) => account.email === target) || null;
 }
 
-/** Constant-time password comparison (hashing first equalises input lengths). */
 export function passwordMatches(expected, supplied) {
   const a = createHash('sha256').update(String(expected ?? '')).digest();
   const b = createHash('sha256').update(String(supplied ?? '')).digest();

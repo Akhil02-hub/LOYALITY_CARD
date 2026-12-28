@@ -3,34 +3,85 @@
    Owners and staff CAN sign out (opposite of the customer app).
 
    Sign-in flow:
-     1. The login form posts the email + password to /api/admin-login.
+     1. The login form posts the email + password to /api/admin?action=login.
      2. That Vercel Function checks them against OWNER_* / STAFF_N_* env
-        vars, syncs the person to Supabase Auth + staff_users and returns
-        a real Supabase session.
-     3. This page installs the session, claims the staff profile with
-        admin_claim_account and opens the dashboard.
+        vars, upserts the staff_users row and sets an HttpOnly session cookie.
+     3. The cookie identifies the staff member and business on every request;
+        /api/admin?action=session restores the dashboard after a reload.
    =═══════════════════════════════════════════════════════════════ */
 
-import { createClient } from '../vendor/supabase.js';
-
+const ADMIN_API_URL = '/api/admin';
 const QR_SCRIPT_URL = new URL('../vendor/qrcode.min.js', import.meta.url).href;
 const OWNER_VIEWS = new Set(['staff', 'audit']);
 
-let supabase = null;
 let motionQuery = null;
 let qrScriptPromise = null;
 
 const state = {
-  session: null,
   staff: null,
   business: null,
   view: 'overview',
   authenticated: false,
   authInProgress: false,
-  skipNextVerify: false,
   customerUrl: '',
   data: { pending: [], customers: [], history: [], rewards: [], audit: [], staffList: [] },
 };
+
+function apiError(message, { code = 'REQUEST_FAILED', status = 0 } = {}) {
+  const err = new Error(message);
+  err.code = code;
+  err.status = status;
+  return err;
+}
+
+/**
+ * Call the admin API. The HttpOnly session cookie is sent automatically; a 401
+ * on any action other than login/session means the session expired, so the UI is
+ * reset to the sign-in screen while the error is still thrown to the caller.
+ */
+async function adminApi(action, { method = 'GET', params = {}, body } = {}) {
+  const qs = new URLSearchParams({ action, ...params });
+  const init = {
+    method,
+    credentials: 'same-origin',
+    cache: 'no-store',
+    headers: { Accept: 'application/json' },
+  };
+  if (method !== 'GET' && method !== 'HEAD') {
+    init.headers['Content-Type'] = 'application/json';
+    init.body = JSON.stringify(body ?? {});
+  }
+
+  let res;
+  try {
+    res = await fetch(`${ADMIN_API_URL}?${qs.toString()}`, init);
+  } catch {
+    throw apiError('Could not reach the server. Check your connection and try again.', {
+      code: 'NETWORK_ERROR',
+    });
+  }
+
+  let payload = null;
+  try { payload = await res.json(); } catch { /* non-JSON error page */ }
+
+  if (!res.ok) {
+    const err = apiError(
+      String(payload?.message || payload?.error || `Request failed (${res.status}).`),
+      { code: String(payload?.error || 'REQUEST_FAILED'), status: res.status },
+    );
+    if (res.status === 401 && action !== 'login' && action !== 'session') {
+      sessionExpired();
+    }
+    throw err;
+  }
+  return payload ?? {};
+}
+
+function sessionExpired() {
+  stopPendingWatcher();
+  showLogin();
+  setLoginError('Your session has expired. Please sign in again.');
+}
 
 // ───────────────────────────── Tiny DOM helpers ─────────────────────────────
 
@@ -308,85 +359,31 @@ function initTilt() {
   }
 }
 
-// ───────────────────────────── Config ─────────────────────────────
-
-async function loadEnv() {
-  // config.json is the primary source: static hosts (Live Server, GitHub Pages…)
-  // commonly return 404 for dotfiles such as /.env. On Vercel the build writes
-  // dist/config.json from project env vars and /api/config is a final fallback.
-  // .env is still read last for hosts that serve it.
-  const candidates = ['../config.json', '/config.json', '/api/config', '../.env', './.env', '/.env'];
-  for (const path of candidates) {
-    try {
-      // A hanging server on one candidate must not leave boot() pending forever.
-      const ac = new AbortController();
-      const timer = setTimeout(() => ac.abort(), 5000);
-      let res;
-      try {
-        res = await fetch(path, { cache: 'no-store', signal: ac.signal });
-      } finally {
-        clearTimeout(timer);
-      }
-      if (!res.ok) continue;
-      const text = (await res.text()).replace(/^\uFEFF/, '');
-      if (!text) continue;
-
-      // config.json / /api/config return JSON with the two public keys.
-      if (text.trimStart().startsWith('{')) {
-        try {
-          const json = JSON.parse(text);
-          const url = String(json?.VITE_SUPABASE_URL || '').trim();
-          const key = String(json?.VITE_SUPABASE_ANON_KEY || '').trim();
-          if (url && key) return { VITE_SUPABASE_URL: url, VITE_SUPABASE_ANON_KEY: key };
-        } catch { /* not JSON — keep looking */ }
-        continue;
-      }
-
-      // A 200 with an HTML error page is not an env file.
-      if (/^\s*</.test(text)) continue;
-
-      const env = {};
-      text.split(/\r?\n/).forEach(line => {
-        let t = line.trim();
-        if (!t || t.startsWith('#')) return;
-        if (t.startsWith('export ')) t = t.slice(7).trim();
-
-        const i = t.indexOf('=');
-        if (i < 0) return;
-
-        const key = t.slice(0, i).trim();
-        let value = t.slice(i + 1).trim();
-
-        // Unquoted value may carry an inline comment: KEY=value # note
-        if (!/^["']/.test(value)) {
-          const hash = value.indexOf(' #');
-          if (hash >= 0) value = value.slice(0, hash).trim();
-        }
-        const quote = value[0];
-        if ((quote === '"' || quote === "'") && value.length >= 2 && value.endsWith(quote)) {
-          value = value.slice(1, -1);
-        }
-        env[key] = value;
-      });
-
-      if (env.VITE_SUPABASE_URL && env.VITE_SUPABASE_ANON_KEY) return env;
-    } catch { /* try next */ }
-  }
-  throw new Error('Environment configuration not found (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY). Run "npm run config" to regenerate config.json, or deploy on Vercel.');
-}
+// ───────────────────────────── Session boot ─────────────────────────────
 
 async function boot() {
-  const env = await loadEnv();
-  supabase = createClient(env.VITE_SUPABASE_URL, env.VITE_SUPABASE_ANON_KEY);
-  init();
-}
-
-function bootFailed(err) {
-  console.error('Boot failed:', err);
-  showLogin();
-  setLoginError('Service unavailable — check your configuration and refresh the page.');
-  const btn = $('login-submit');
-  if (btn) btn.disabled = true;
+  try {
+    // Cookies are HttpOnly, so the server — not localStorage — is the source of
+    // truth for whether this browser still has a valid staff session.
+    const payload = await adminApi('session', { method: 'GET' });
+    await enterDashboard(payload.staff, payload.business);
+  } catch (err) {
+    if (err?.status === 401 || err?.code === 'UNAUTHENTICATED') {
+      showLogin();
+      return;
+    }
+    console.error('Boot failed:', err);
+    showLogin();
+    if ([404, 405, 501].includes(err?.status)) {
+      setLoginError('Sign-in is not available on this server. Run "npm run dev" locally or deploy on Vercel and try again.');
+    } else if (err?.code === 'NETWORK_ERROR') {
+      setLoginError('Could not reach the server. Check your connection and refresh the page.');
+    } else {
+      setLoginError('Service unavailable — check your configuration and refresh the page.');
+    }
+    const btn = $('login-submit');
+    if (btn) btn.disabled = true;
+  }
 }
 
 // ───────────────────────────── Auth UI ─────────────────────────────
@@ -451,13 +448,12 @@ function showLogin() {
   const dash = $('dashboard-screen');
   const wasInDashboard = !!(dash && !dash.hidden);
 
-  state.session = null;
+  stopPendingWatcher();
   state.staff = null;
   state.business = null;
   state.view = 'overview';
   state.authenticated = false;
   state.authInProgress = false;
-  state.skipNextVerify = false;
   state.customerUrl = '';
   state.data = { pending: [], customers: [], history: [], rewards: [], audit: [], staffList: [] };
 
@@ -493,94 +489,28 @@ function showLogin() {
 // ───────────────────────────── Session verification ─────────────────────────────
 
 /**
- * Ask the server whether the person behind this Supabase session is still on
- * the OWNER_* / STAFF_N_* allow-list. Only an explicit 401/403 denies access;
- * if the function is unreachable (static preview, 404/5xx) we fall through to
- * the database-backed admin_claim_account check below.
+ * Show the dashboard for an authenticated staff member + business payload
+ * returned by /api/admin?action=session or ?action=login.
  */
-async function verifySessionAllowed(session) {
-  try {
-    const res = await fetch('/api/admin-session', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${session.access_token}`,
-      },
-      body: '{}',
-      cache: 'no-store',
-    });
-    if (res.ok) return { ok: true };
-    if (res.status === 401 || res.status === 403) {
-      let payload = null;
-      try { payload = await res.json(); } catch { /* ignore */ }
-      return {
-        ok: false,
-        message: payload?.error === 'ACCESS_REVOKED'
-          ? (payload.message || 'Your access has been removed. Ask the owner to add you again.')
-          : 'Your session has expired. Please sign in again.',
-      };
-    }
-    return { ok: true, unverified: true };
-  } catch {
-    return { ok: true, unverified: true };
+async function enterDashboard(staff, business) {
+  if (!staff?.id || !business?.id) {
+    throw apiError('The server returned an incomplete account payload.', { code: 'BAD_SESSION' });
   }
-}
-
-async function handleIncomingSession(session) {
-  if (!session || state.authenticated || state.authInProgress) return;
-
-  // A session created by our own login form was just verified by /api/admin-login.
-  if (state.skipNextVerify) {
-    state.skipNextVerify = false;
-    return onAuthenticated(session);
-  }
-
-  // auth-js can announce a restored session on more than one event; hold the
-  // guard while the verification round-trip is in flight so it runs only once.
+  if (state.authInProgress) return;
   state.authInProgress = true;
-  let check;
-  try {
-    check = await verifySessionAllowed(session);
-  } finally {
-    state.authInProgress = false;
-  }
-  if (!check.ok) {
-    await supabase.auth.signOut().catch(() => {});
-    showLogin();
-    setLoginError(check.message || 'Your session is no longer valid. Please sign in again.');
-    return;
-  }
-  return onAuthenticated(session);
-}
-
-async function onAuthenticated(session) {
-  if (state.authenticated || state.authInProgress) return;
-  state.authInProgress = true;
-  state.session = session;
 
   try {
-    // 1. Link the auth user → staff record
-    const { data: staff, error: staffErr } = await supabase.rpc('admin_claim_account');
-    if (staffErr) throw staffErr;
-    if (!staff) throw new Error('NO_STAFF_ACCOUNT');
     state.staff = staff;
-
-    // 2. Load the business
-    const { data: biz, error: bizErr } = await supabase
-      .from('businesses')
-      .select('*')
-      .eq('id', staff.business_id)
-      .single();
-    if (bizErr) throw bizErr;
-    state.business = biz;
-
-    // 3. Show the dashboard
+    state.business = business;
     state.authenticated = true;
+    state.view = 'overview';
+
     const loginScreen = $('login-screen');
     const dash = $('dashboard-screen');
     if (loginScreen) loginScreen.hidden = true;
     if (dash) dash.hidden = false;
     document.body.classList.add('is-authed');
+    setLoginError(null);
     dismissLoader();
 
     renderShell();
@@ -593,35 +523,12 @@ async function onAuthenticated(session) {
       try { heading.focus({ preventScroll: true }); } catch { heading.focus(); }
     }
   } catch (err) {
-    console.error('Auth failed:', err);
-    await supabase.auth.signOut().catch(() => {});
+    console.error('Opening dashboard failed:', err);
     showLogin();
-    const code = String(err?.message || '');
-    if (code === 'NO_STAFF_ACCOUNT') {
-      setLoginError('This account is not linked to a business. Ask your owner to add you.');
-    } else if (/failed to fetch|network|load failed/i.test(code)) {
-      setLoginError('Could not reach the server. Check your connection and try again.');
-    } else {
-      setLoginError('Could not sign in. Please contact your administrator.');
-    }
+    setLoginError('Could not open the dashboard. Please sign in again.');
   } finally {
     state.authInProgress = false;
   }
-}
-
-function init() {
-  supabase.auth.onAuthStateChange((event, session) => {
-    // Never do async work directly inside this callback — supabase-js v2
-    // can deadlock during SIGNED_IN if you call other auth-dependent APIs.
-    if (event === 'INITIAL_SESSION') {
-      if (session) setTimeout(() => handleIncomingSession(session), 0);
-      else showLogin();
-    } else if (event === 'SIGNED_IN' && session) {
-      setTimeout(() => handleIncomingSession(session), 0);
-    } else if (event === 'SIGNED_OUT') {
-      if (!state.authInProgress) showLogin();
-    }
-  });
 }
 
 // ───────────────────────────── Login form ─────────────────────────────
@@ -644,63 +551,33 @@ async function handleLoginSubmit(e) {
     if (passwordInput) passwordInput.focus();
     return;
   }
-  if (!supabase) {
-    setLoginError('Service unavailable. Please refresh the page.');
-    return;
-  }
 
   setLoginError(null);
   setLoginBusy(true, 'Signing in…');
 
   try {
-    let res;
-    try {
-      res = await fetch('/api/admin-login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password }),
-        cache: 'no-store',
-      });
-    } catch {
-      throw new Error('Network error — check your connection and try again.');
-    }
-
-    let payload = null;
-    try { payload = await res.json(); } catch { /* non-JSON body */ }
-
-    if (!res.ok) {
-      if ([404, 405, 501].includes(res.status) || !payload) {
-        if ([404, 405, 501].includes(res.status)) {
-          throw new Error('Sign-in is not available on this server. Run "npm run dev" locally or deploy on Vercel and try again.');
-        }
-        throw new Error(payload?.message || (res.status === 401 ? 'Invalid email or password.' : 'Could not sign in. Please try again.'));
-      }
-      throw new Error(payload.message || (res.status === 401 ? 'Invalid email or password.' : 'Could not sign in. Please try again.'));
-    }
-
-    if (!payload?.access_token || !payload?.refresh_token) {
-      throw new Error('Could not sign in. Please try again.');
-    }
-
-    state.skipNextVerify = true;
-    const { data, error } = await supabase.auth.setSession({
-      access_token: payload.access_token,
-      refresh_token: payload.refresh_token,
+    const payload = await adminApi('login', {
+      method: 'POST',
+      body: { email, password },
     });
-    if (error || !data?.session) {
-      state.skipNextVerify = false;
-      throw new Error('Could not start your session. Please try again.');
+    if (!payload?.staff || !payload?.business) {
+      throw apiError('Could not sign in. Please try again.');
     }
 
     if (passwordInput) passwordInput.value = '';
-    await handleIncomingSession(data.session);
+    await enterDashboard(payload.staff, payload.business);
 
-    // If sign-in did not complete, onAuthenticated already reported why and
-    // reset the form; make sure the button is usable again either way.
+    // If sign-in did not complete, enterDashboard already reset the form; make
+    // sure the button is usable again either way.
     if (!state.authenticated) setLoginBusy(false, 'Sign in to dashboard');
   } catch (err) {
-    state.skipNextVerify = false;
-    setLoginError(err?.message || 'Could not sign in. Please try again.');
+    let message = err?.message || 'Could not sign in. Please try again.';
+    if ([404, 405, 501].includes(err?.status)) {
+      message = 'Sign-in is not available on this server. Run "npm run dev" locally or deploy on Vercel and try again.';
+    } else if (err?.code === 'NETWORK_ERROR') {
+      message = 'Network error — check your connection and try again.';
+    }
+    setLoginError(message);
     setLoginBusy(false, 'Sign in to dashboard');
   }
 }
@@ -717,11 +594,17 @@ async function handleLogout() {
   });
   if (!confirmed) return;
   try {
-    await supabase.auth.signOut();
+    await adminApi('logout', { method: 'POST' });
   } catch (err) {
     console.error('Sign out failed:', err);
-    toast('Could not sign out');
+    // 401 means the server session was already gone — treat it as signed out.
+    if (err?.status !== 401 && err?.code !== 'UNAUTHENTICATED') {
+      toast('Could not sign out');
+      return;
+    }
   }
+  stopPendingWatcher();
+  showLogin();
 }
 
 // ───────────────────────────── Live loyalty card preview ─────────────────────────────
@@ -893,7 +776,7 @@ function renderCustomerSiteQr() {
   const urlEl = $('admin-site-url');
   if (!box) return;
 
-  const slug = state.business?.slug || state.staff?.slug || '';
+  const slug = state.business?.slug || '';
   if (!slug) {
     box.textContent = 'No slug';
     if (urlEl) urlEl.textContent = 'Business slug unavailable';
@@ -1068,27 +951,26 @@ async function loadView(view) {
 
 // ───────────────────────────── Overview ─────────────────────────────
 
-async function loadOverview() {
-  const bizId = state.business?.id;
-  if (!bizId) return;
-  const startOfDay = new Date();
-  startOfDay.setHours(0, 0, 0, 0);
-
-  const results = await Promise.all([
-    supabase.from('customers').select('*', { count: 'exact', head: true }).eq('business_id', bizId),
-    supabase.from('rewards').select('*', { count: 'exact', head: true }).eq('business_id', bizId).eq('status', 'available'),
-    supabase.from('stamp_requests').select('*', { count: 'exact', head: true }).eq('business_id', bizId).eq('status', 'pending'),
-    supabase.from('stamp_ledger').select('*', { count: 'exact', head: true }).eq('business_id', bizId).eq('type', 'award').gte('created_at', startOfDay.toISOString()),
-  ]);
-
-  const failed = results.find(r => r.error);
-  if (failed) {
-    console.error('loadOverview failed:', failed.error);
-    toast('Could not load overview');
+async function loadOverview({ silent = false } = {}) {
+  if (!state.business?.id) return;
+  let payload;
+  try {
+    // Counts are scoped to the signed-in business by the server (never by a
+    // client-supplied business_id), and "today" uses BUSINESS_TIMEZONE
+    // (default Asia/Kolkata).
+    payload = await adminApi('overview');
+  } catch (err) {
+    if (!silent) {
+      console.error('loadOverview failed:', err);
+      if (err?.code !== 'UNAUTHENTICATED') toast('Could not load overview');
+    }
     return;
   }
 
-  const [customers, availableRewards, pendingReq, todayStamps] = results.map(r => r.count ?? 0);
+  const customers = Number(payload.customers) || 0;
+  const availableRewards = Number(payload.rewards_available) || 0;
+  const pendingReq = Number(payload.pending) || 0;
+  const todayStamps = Number(payload.stamps_today) || 0;
 
   setText('stat-customers', String(customers));
   setText('stat-stamps-today', String(todayStamps));
@@ -1101,21 +983,15 @@ async function loadOverview() {
 
 async function loadPending() {
   if (!state.business?.id) return;
-  const { data, error } = await supabase
-    .from('stamp_requests')
-    .select(`id, status, note, created_at,
-             loyalty_cards(card_token, customers(name)),
-             staff_users!requested_by(username, email)`)
-    .eq('business_id', state.business.id)
-    .eq('status', 'pending')
-    .order('created_at', { ascending: false });
-
-  if (error) {
-    console.error(error);
-    toast('Could not load pending requests');
+  let payload;
+  try {
+    payload = await adminApi('pending');
+  } catch (err) {
+    console.error(err);
+    if (err?.code !== 'UNAUTHENTICATED') toast('Could not load pending requests');
     return;
   }
-  state.data.pending = data || [];
+  state.data.pending = Array.isArray(payload.requests) ? payload.requests : [];
   updatePendingBadge(state.data.pending.length);
   renderPending();
 }
@@ -1140,8 +1016,8 @@ function renderPending() {
   state.data.pending.forEach(req => {
     const el = document.createElement('div');
     el.className = 'request-card';
-    const customerName = req.loyalty_cards?.customers?.name || 'Customer';
-    const staffName = req.staff_users?.username || req.staff_users?.email;
+    const customerName = req.customer?.name || 'Customer';
+    const staffName = req.staff?.username || req.staff?.email;
     const sourceLabel = staffName
       ? `Requested by ${escapeHtml(staffName)}`
       : 'Customer requested via app';
@@ -1171,18 +1047,26 @@ async function approveRequest(id, btn) {
   if (!id || !btn) return;
   btn.disabled = true;
   btn.textContent = 'Approving…';
+  let succeeded = false;
   try {
-    const { data, error } = await supabase.rpc('admin_approve_stamp_request', { p_request_id: id });
-    if (error) throw error;
-    toast(data?.reward_unlocked ? 'Stamp accepted — reward unlocked!' : 'Stamp accepted and awarded');
+    const result = await adminApi('approve', { method: 'POST', body: { requestId: id } });
+    succeeded = true;
+    toast(result?.reward_unlocked ? 'Stamp accepted — reward unlocked!' : 'Stamp accepted and awarded');
     await loadPending();
     await loadOverview();
   } catch (err) {
     console.error(err);
-    toast(String(err?.message || '').includes('CYCLE_COMPLETE')
-      ? 'Customer already has a reward waiting. Redeem it first.'
-      : 'Could not approve request');
-    if (btn.isConnected) {
+    if (err?.code !== 'UNAUTHENTICATED') {
+      toast(err?.code === 'CYCLE_COMPLETE'
+        ? 'Customer already has a reward waiting. Redeem it first.'
+        : err?.code === 'CUSTOMER_INACTIVE'
+          ? 'This customer is inactive'
+          : 'Could not approve request');
+    }
+  } finally {
+    // If the reload failed the old row is still on screen; put the button back so
+    // the action can be retried. On success the row was re-rendered or removed.
+    if (!succeeded && btn.isConnected) {
       btn.disabled = false;
       btn.textContent = 'Accept stamp';
     }
@@ -1193,18 +1077,22 @@ async function rejectRequest(id, btn) {
   if (!id || !btn) return;
   btn.disabled = true;
   btn.textContent = 'Declining…';
+  let succeeded = false;
   try {
-    const { error } = await supabase.rpc('admin_reject_stamp_request', {
-      p_request_id: id, p_reason: null,
-    });
-    if (error) throw error;
+    await adminApi('reject', { method: 'POST', body: { requestId: id } });
+    succeeded = true;
     toast('Request declined');
     await loadPending();
     await loadOverview();
   } catch (err) {
     console.error(err);
-    toast('Could not decline request');
-    if (btn.isConnected) {
+    if (err?.code !== 'UNAUTHENTICATED') {
+      toast(err?.code === 'REQUEST_NOT_PENDING'
+        ? 'This request was already handled'
+        : 'Could not decline request');
+    }
+  } finally {
+    if (!succeeded && btn.isConnected) {
       btn.disabled = false;
       btn.textContent = 'Decline';
     }
@@ -1212,6 +1100,7 @@ async function rejectRequest(id, btn) {
 }
 
 let pendingPollTimer = null;
+let pendingPollBusy = false;
 let seenPendingIds = new Set();
 let pendingInitialised = false;
 
@@ -1227,20 +1116,23 @@ function updatePendingBadge(count) {
   }
 }
 
+function stopPendingWatcher() {
+  if (!pendingPollTimer) return;
+  clearInterval(pendingPollTimer);
+  pendingPollTimer = null;
+}
+
 function startPendingWatcher() {
   if (pendingPollTimer) return;
   pendingPollTimer = setInterval(async () => {
+    if (pendingPollBusy) return;
     if (!state.authenticated || state.authInProgress || !state.business?.id) return;
     if (document.hidden) return;
+    pendingPollBusy = true;
     try {
-      const { data, error } = await supabase
-        .from('stamp_requests')
-        .select(`id, created_at, loyalty_cards(customers(name))`)
-        .eq('business_id', state.business.id)
-        .eq('status', 'pending')
-        .order('created_at', { ascending: false });
-
-      if (error || !Array.isArray(data) || !state.authenticated) return;
+      const payload = await adminApi('pending');
+      const data = Array.isArray(payload.requests) ? payload.requests : null;
+      if (!data || !state.authenticated) return;
 
       updatePendingBadge(data.length);
 
@@ -1251,7 +1143,7 @@ function startPendingWatcher() {
         for (const r of data) {
           if (!seenPendingIds.has(r.id)) {
             hasNew = true;
-            const name = r.loyalty_cards?.customers?.name || 'A customer';
+            const name = r.customer?.name || 'A customer';
             toast(`New stamp request from ${name}`);
           }
         }
@@ -1268,9 +1160,15 @@ function startPendingWatcher() {
         await loadPending();
       } else if (state.view === 'overview') {
         setText('stat-pending', String(data.length));
+        // Other admins may approve/redeem at any time; refresh the other
+        // overview counters on the same cadence without error toasts.
+        await loadOverview({ silent: true });
       }
     } catch (err) {
-      console.error('Pending watcher failed:', err);
+      // A 401 already reset the UI through sessionExpired(); stay quiet about it.
+      if (err?.code !== 'UNAUTHENTICATED') console.error('Pending watcher failed:', err);
+    } finally {
+      pendingPollBusy = false;
     }
   }, 4000);
 }
@@ -1294,20 +1192,15 @@ async function refreshPending(btn) {
 
 async function loadCustomers() {
   if (!state.business?.id) return;
-  const { data, error } = await supabase
-    .from('customers')
-    .select(`id, name, marketing_consent, status, created_at,
-             loyalty_cards(id, card_token, cycle, rewards(id, status))`)
-    .eq('business_id', state.business.id)
-    .order('created_at', { ascending: false })
-    .limit(200);
-
-  if (error) {
-    console.error(error);
-    toast('Could not load customers');
+  let payload;
+  try {
+    payload = await adminApi('customers');
+  } catch (err) {
+    console.error(err);
+    if (err?.code !== 'UNAUTHENTICATED') toast('Could not load customers');
     return;
   }
-  state.data.customers = data || [];
+  state.data.customers = Array.isArray(payload.customers) ? payload.customers : [];
   renderCustomers();
 }
 
@@ -1322,26 +1215,22 @@ function renderCustomers() {
   }
 
   state.data.customers.forEach(c => {
-    // PostgREST returns a one-to-many embed as an array, but a unique FK on
-    // loyalty_cards.customer_id would make it a single object — accept both.
-    const card = Array.isArray(c.loyalty_cards) ? c.loyalty_cards[0] : c.loyalty_cards;
-    // Rewards hang off the card (not directly off the customer) in the schema.
-    const rewards = Array.isArray(card?.rewards)
-      ? card.rewards
-      : card?.rewards ? [card.rewards] : [];
-    const available = rewards.filter(r => r.status === 'available').length;
-    const token = card?.card_token || '';
+    const cardId = c.card_id || '';
+    const inactive = c.status && c.status !== 'active';
+    const available = Number(c.available_rewards) || 0;
 
     const tr = document.createElement('tr');
     tr.innerHTML = `
       <td>${escapeHtml(c.name || '—')}</td>
-      <td><code>${escapeHtml(token ? token.slice(0, 14) + '…' : '—')}</code></td>
-      <td>${available > 0
-        ? '<span class="pill pill--gold">Reward ready</span>'
-        : '<span class="pill">Collecting</span>'}</td>
+      <td><code>${escapeHtml(cardId ? cardId.slice(0, 8) + '…' : '—')}</code></td>
+      <td>${inactive
+        ? '<span class="pill pill--grey">Inactive</span>'
+        : available > 0
+          ? '<span class="pill pill--gold">Reward ready</span>'
+          : '<span class="pill">Collecting</span>'}</td>
       <td>${escapeHtml(formatDate(c.created_at))}</td>
-      <td>${token
-        ? `<button class="btn btn--sm btn--ghost" type="button" data-new-request="${escapeHtml(token)}">+ Stamp</button>`
+      <td>${cardId && !inactive
+        ? `<button class="btn btn--sm btn--ghost" type="button" data-new-request="${escapeHtml(cardId)}">+ Stamp</button>`
         : '—'}</td>`;
     tbody.appendChild(tr);
   });
@@ -1351,21 +1240,15 @@ function renderCustomers() {
 
 async function loadHistory() {
   if (!state.business?.id) return;
-  const { data, error } = await supabase
-    .from('stamp_ledger')
-    .select(`id, type, stamp_number, cycle, reason, created_at,
-             loyalty_cards(customers(name)),
-             staff_users(username, email)`)
-    .eq('business_id', state.business.id)
-    .order('created_at', { ascending: false })
-    .limit(150);
-
-  if (error) {
-    console.error(error);
-    toast('Could not load stamp history');
+  let payload;
+  try {
+    payload = await adminApi('history');
+  } catch (err) {
+    console.error(err);
+    if (err?.code !== 'UNAUTHENTICATED') toast('Could not load stamp history');
     return;
   }
-  state.data.history = data || [];
+  state.data.history = Array.isArray(payload.entries) ? payload.entries : [];
   renderHistory();
 }
 
@@ -1380,13 +1263,16 @@ function renderHistory() {
   }
 
   state.data.history.forEach(h => {
-    const name = h.loyalty_cards?.customers?.name || '—';
-    const staff = h.staff_users?.username || h.staff_users?.email || '—';
-    const label = h.type === 'award'
-      ? `Stamp ${h.stamp_number}`
+    const name = h.customer?.name || '—';
+    const staff = h.staff?.username || h.staff?.email || '—';
+    const isAward = h.type === 'award';
+    const label = isAward
+      ? `Stamp ${h.stamp_number}${h.reversed ? ' · reversed' : ''}`
       : h.type === 'reverse' ? 'Reversal' : (h.type || 'Unknown');
-    const pillClass = h.type === 'award' ? 'pill--green' : 'pill--grey';
-    const canReverse = state.staff?.role === 'owner' && h.type === 'award';
+    const pillClass = isAward ? (h.reversed ? 'pill--grey' : 'pill--green') : 'pill--grey';
+    // A stamp can only be reversed once; the server rejects a second attempt and
+    // already-reversed awards must not offer the action again.
+    const canReverse = state.staff?.role === 'owner' && isAward && !h.reversed;
 
     const tr = document.createElement('tr');
     tr.innerHTML = `
@@ -1419,18 +1305,23 @@ async function reverseStamp(id, btn) {
 
   btn.disabled = true;
   btn.textContent = 'Reversing…';
+  let succeeded = false;
   try {
-    const { error } = await supabase.rpc('admin_reverse_stamp', {
-      p_ledger_id: id,
-      p_reason: reason,
+    await adminApi('reverse', {
+      method: 'POST',
+      body: { ledgerId: id, reason },
     });
-    if (error) throw error;
+    succeeded = true;
     toast('Stamp reversed');
     await loadHistory();
+    await loadOverview();
   } catch (err) {
     console.error(err);
-    toast('Could not reverse stamp');
-    if (btn.isConnected) {
+    if (err?.code !== 'UNAUTHENTICATED') {
+      toast(err?.code === 'ALREADY_REVERSED' ? 'This stamp was already reversed' : 'Could not reverse stamp');
+    }
+  } finally {
+    if (!succeeded && btn.isConnected) {
       btn.disabled = false;
       btn.textContent = 'Reverse';
     }
@@ -1441,20 +1332,15 @@ async function reverseStamp(id, btn) {
 
 async function loadRewards() {
   if (!state.business?.id) return;
-  const { data, error } = await supabase
-    .from('rewards')
-    .select(`id, status, reward_description, unlocked_at, redeemed_at,
-             loyalty_cards(customers(name))`)
-    .eq('business_id', state.business.id)
-    .order('unlocked_at', { ascending: false })
-    .limit(150);
-
-  if (error) {
-    console.error(error);
-    toast('Could not load rewards');
+  let payload;
+  try {
+    payload = await adminApi('rewards');
+  } catch (err) {
+    console.error(err);
+    if (err?.code !== 'UNAUTHENTICATED') toast('Could not load rewards');
     return;
   }
-  state.data.rewards = data || [];
+  state.data.rewards = Array.isArray(payload.rewards) ? payload.rewards : [];
   renderRewards();
 }
 
@@ -1469,7 +1355,7 @@ function renderRewards() {
   }
 
   state.data.rewards.forEach(r => {
-    const name = r.loyalty_cards?.customers?.name || '—';
+    const name = r.customer_name || r.customer?.name || '—';
     const status = r.status === 'available'
       ? '<span class="pill pill--gold">Available</span>'
       : r.status === 'redeemed'
@@ -1502,16 +1388,22 @@ async function redeemReward(id, btn) {
 
   btn.disabled = true;
   btn.textContent = 'Redeeming…';
+  let succeeded = false;
   try {
-    const { error } = await supabase.rpc('admin_redeem_reward', { p_reward_id: id });
-    if (error) throw error;
+    await adminApi('redeem', { method: 'POST', body: { rewardId: id } });
+    succeeded = true;
     toast('Reward redeemed');
     await loadRewards();
     await loadOverview();
   } catch (err) {
     console.error(err);
-    toast('Could not redeem reward');
-    if (btn.isConnected) {
+    if (err?.code !== 'UNAUTHENTICATED') {
+      toast(err?.code === 'REWARD_NOT_AVAILABLE'
+        ? 'This reward has already been redeemed'
+        : 'Could not redeem reward');
+    }
+  } finally {
+    if (!succeeded && btn.isConnected) {
       btn.disabled = false;
       btn.textContent = 'Redeem';
     }
@@ -1522,19 +1414,15 @@ async function redeemReward(id, btn) {
 
 async function loadAudit() {
   if (!state.business?.id) return;
-  const { data, error } = await supabase
-    .from('audit_logs')
-    .select('id, action, actor_id, target_id, metadata, created_at')
-    .eq('business_id', state.business.id)
-    .order('created_at', { ascending: false })
-    .limit(150);
-
-  if (error) {
-    console.error(error);
-    toast('Could not load audit logs');
+  let payload;
+  try {
+    payload = await adminApi('audit');
+  } catch (err) {
+    console.error(err);
+    if (err?.code !== 'UNAUTHENTICATED') toast('Could not load audit logs');
     return;
   }
-  state.data.audit = data || [];
+  state.data.audit = Array.isArray(payload.entries) ? payload.entries : [];
   renderAudit();
 }
 
@@ -1563,18 +1451,15 @@ function renderAudit() {
 
 async function loadStaff() {
   if (!state.business?.id) return;
-  const { data, error } = await supabase
-    .from('staff_users')
-    .select('id, email, username, role, status, can_approve, created_at')
-    .eq('business_id', state.business.id)
-    .order('created_at', { ascending: true });
-
-  if (error) {
-    console.error(error);
-    toast('Could not load staff');
+  let payload;
+  try {
+    payload = await adminApi('staff');
+  } catch (err) {
+    console.error(err);
+    if (err?.code !== 'UNAUTHENTICATED') toast('Could not load staff');
     return;
   }
-  state.data.staffList = data || [];
+  state.data.staffList = Array.isArray(payload.staff) ? payload.staff : [];
   renderStaff();
 }
 
@@ -1602,20 +1487,28 @@ function renderStaff() {
 
 // ───────────────────────────── Row actions ─────────────────────────────
 
-async function createStampRequest(token, btn) {
-  if (!token || !btn) return;
+async function createStampRequest(cardId, btn) {
+  if (!cardId || !btn) return;
   btn.disabled = true;
   btn.textContent = 'Creating…';
   try {
-    const { error } = await supabase.rpc('admin_create_stamp_request', {
-      p_card_token: token, p_note: null,
-    });
-    if (error) throw error;
+    await adminApi('create-request', { method: 'POST', body: { cardId } });
+    // Keep the button disabled and relabel it: the request is now pending and a
+    // second click would only be rejected with REQUEST_PENDING.
+    btn.textContent = 'Requested';
     toast('Stamp request created — approve in Pending');
     await loadOverview();
   } catch (err) {
     console.error(err);
-    toast('Could not create request');
+    if (err?.code !== 'UNAUTHENTICATED') {
+      const messages = {
+        REQUEST_PENDING: 'This card already has a pending request',
+        CYCLE_COMPLETE: 'Customer already has a reward waiting. Redeem it first.',
+        CUSTOMER_INACTIVE: 'This customer is inactive',
+        CARD_NOT_FOUND: 'This card could not be found',
+      };
+      toast(messages[err?.code] || 'Could not create request');
+    }
     if (btn.isConnected) {
       btn.disabled = false;
       btn.textContent = '+ Stamp';
@@ -1680,4 +1573,11 @@ function initUi() {
 }
 
 initUi();
-boot().catch(bootFailed);
+boot().catch(err => {
+  console.error('Admin boot failed:', err);
+  showLogin();
+  setLoginError('Service unavailable — check your configuration and refresh the page.');
+  setLoginBusy(false, 'Sign in to dashboard');
+  const btn = $('login-submit');
+  if (btn) btn.disabled = true;
+});

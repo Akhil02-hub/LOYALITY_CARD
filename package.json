@@ -3,15 +3,18 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Omni.sitee loyalty card — customer card + owner/staff admin dashboard (static site + Vercel Functions).",
+  "description": "Omni.sitee loyalty card — customer card + owner/staff admin dashboard (static site + Vercel Functions + Neon Postgres).",
   "engines": {
     "node": ">=20"
   },
   "scripts": {
-    "config": "node scripts/sync-config.mjs",
     "build": "node scripts/build-env.mjs",
     "dev": "node scripts/dev-server.mjs",
     "dev:vercel": "vercel dev",
     "vendor": "node scripts/vendor-deps.mjs"
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "^1.2.2",
+    "ws": "^8.23.4"
   }
 }
