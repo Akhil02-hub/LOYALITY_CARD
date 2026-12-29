@@ -70,6 +70,11 @@ export async function readBody(req) {
   return assertObject(parseJsonBody(raw));
 }
 
+// 5xx codes whose messages are safe to return to the client because they describe
+// a deployment/configuration problem (no stack traces, no internals). Unexpected
+// 5xx errors still fall back to the generic message so internals are never leaked.
+const SAFE_5XX_CODES = new Set(['NOT_CONFIGURED', 'BUSINESS_NOT_FOUND', 'INVALID_TARGET']);
+
 export function wrap(handler) {
   return async (req, res) => {
     try {
@@ -80,7 +85,9 @@ export function wrap(handler) {
         ? err.status
         : 500;
       const code = err?.code || 'INTERNAL_ERROR';
-      const message = status >= 500 ? 'Something went wrong. Please try again.' : err.message;
+      const message = status >= 500 && !SAFE_5XX_CODES.has(code)
+        ? 'Something went wrong. Please try again.'
+        : err.message;
       if (status >= 500) console.error('[api]', err);
       if (res.headersSent) {
         res.end();

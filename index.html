@@ -324,8 +324,18 @@
                                 </div>
 
                                 <div class="card-intro">
-                                    <h2 class="card-greeting" id="card-greeting">Hello!</h2>
-                                    <p class="card-sub" id="card-progress-text">Start collecting stamps.</p>
+                                    <button type="button" class="card-avatar" id="card-avatar"
+                                        aria-label="Change your avatar" title="Change avatar">
+                                        <span id="card-avatar-glyph">★</span>
+                                    </button>
+                                    <div class="card-intro__text">
+                                        <h2 class="card-greeting" id="card-greeting">Hello!</h2>
+                                        <p class="card-sub" id="card-progress-text">Start collecting stamps.</p>
+                                        <p class="card-streak" id="card-streak" hidden>
+                                            <span class="streak-flame" aria-hidden="true">🔥</span>
+                                            <span id="card-streak-text">0-day streak</span>
+                                        </p>
+                                    </div>
                                 </div>
 
                                 <div class="stamp-grid" id="stamp-grid" role="group" aria-label="Stamp collection"></div>
@@ -419,6 +429,27 @@
                         </ul>
                     </section>
 
+                    <section class="panel achievements" aria-labelledby="achievements-title">
+                        <div class="panel-head">
+                            <span class="panel-icon" aria-hidden="true">
+                                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor"
+                                    stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                    <circle cx="12" cy="8" r="6" />
+                                    <path d="M8.2 13.4L7 22l5-3 5 3-1.2-8.6" />
+                                    <path d="M9.5 8h5M12 5.5v5" />
+                                </svg>
+                            </span>
+                            <div>
+                                <h3 id="achievements-title" class="section-title">Badges</h3>
+                                <p class="section-eyebrow">Your collection milestones</p>
+                            </div>
+                            <span class="achievements-count" id="achievements-count" role="status"
+                                aria-live="polite"></span>
+                        </div>
+                        <div class="badge-grid" id="badge-grid" role="group"
+                            aria-label="Unlocked and locked badges"></div>
+                    </section>
+
                     <section class="panel referral" aria-labelledby="referral-title">
                         <div class="panel-head">
                             <span class="panel-icon" aria-hidden="true">
@@ -456,6 +487,22 @@
 
     <div id="toast" class="toast" role="status" aria-atomic="true" hidden></div>
     <canvas id="confetti-canvas" class="confetti-canvas" aria-hidden="true"></canvas>
+
+    <!-- Avatar picker (client-side display preference, stored in localStorage) -->
+    <div id="avatar-modal" class="modal" hidden>
+        <div class="modal-backdrop" data-avatar-close></div>
+        <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="avatar-modal-title">
+            <div class="modal-head">
+                <h2 id="avatar-modal-title">Pick your avatar</h2>
+                <button type="button" class="modal-close" data-avatar-close aria-label="Close">
+                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor"
+                        stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
+                </button>
+            </div>
+            <p class="modal-sub">This appears on your card. It's stored on this device only.</p>
+            <div class="avatar-picker" id="avatar-picker" role="group" aria-label="Choose an avatar"></div>
+        </div>
+    </div>
 
     <script type="module" src="./app.js"></script>
     <script>

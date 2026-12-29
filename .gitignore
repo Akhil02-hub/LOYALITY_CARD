@@ -18,6 +18,9 @@ yarn-error.log*
 pnpm-debug.log*
 *.log
 
+# ── Test harness build artifacts (runtime copy of api/ used by `npm test`) ──
+test/.build/
+
 # ── OS / editor junk ──────────────────────────────────────────────────────────
 .DS_Store
 Thumbs.db

@@ -98,6 +98,7 @@ const state = {
     reward: null,
     history: [],
     referral: null,
+    achievements: null,
     pollTimer: null,
     hasLoadedOnce: false,
     pendingBalance: 0,
@@ -113,6 +114,10 @@ async function init() {
     const slug = url.searchParams.get('b') || 'default';
     const queryToken = url.searchParams.get('t');
     const refParam = url.searchParams.get('ref');
+
+    // Avatar picker is bound once at boot; the picker modal lives in the DOM
+    // regardless of which screen is active.
+    setupAvatarPicker();
 
     // 1. Token in URL → adopt permanently, then clean the URL
     if (queryToken) {
@@ -215,7 +220,9 @@ function renderBrand(b) {
         const rewardLine = reward
             ? (reward.endsWith('.') || reward.endsWith('!') ? reward : `${reward}.`)
             : 'Get rewarded.';
-        sub.textContent = `Collect ${target} stamps. ${rewardLine}`;
+        const qualifying = String(b?.qualifying_product || '').trim();
+        const qualifyingLine = qualifying ? ` on ${qualifying}` : '';
+        sub.textContent = `Collect ${target} stamps${qualifyingLine}. ${rewardLine}`;
     }
 }
 
@@ -556,11 +563,13 @@ async function refreshCard() {
         state.reward = nextReward;
         state.history = Array.isArray(data.history) ? data.history : [];
         state.referral = data.referral || null;
+        state.achievements = data.achievements || null;
         state.pendingRequest = !!data.pending_request;
         state.lastRequest = data.last_request || null;
         state.pendingBalance = 0;
 
         renderCard();
+        renderAchievements();
         if (state.hasLoadedOnce) {
             if (nextBalance > prevBalance) {
                 animateStamps(prevBalance + 1, nextBalance);
@@ -669,13 +678,17 @@ function renderCard() {
     // Hint
     const hintEl = document.getElementById('card-hint');
     if (hintEl) {
+        const qualifying = String(b?.qualifying_product || '').trim();
+        const collectLine = qualifying ? `collect a stamp on ${qualifying}` : 'collect a stamp';
         hintEl.textContent = state.reward
             ? 'Show this card at the counter to redeem your reward.'
-            : 'Show this card at the counter to collect a stamp.';
+            : `Show this card at the counter to ${collectLine}.`;
     }
 
     applyBrandTheme(b);
 
+    renderAvatar();
+    renderStreak();
     renderHistory();
     renderReferral();
     renderRequestSection();
@@ -728,19 +741,22 @@ function renderHistory() {
 
         // new Date(null) is the epoch (1970-01-01), not Invalid Date — check the field
         // before constructing so a missing created_at does not render "Jan 1" for
-        // every legacy row.
+        // every legacy row. Same-day entries show a time (more useful and feels live);
+        // older entries show a short date.
         const when = ev?.created_at ? new Date(ev.created_at) : null;
-        const date = when && !Number.isNaN(when.getTime())
-            ? when.toLocaleDateString(undefined, {
-                month: 'short', day: 'numeric',
-            })
-            : '';
+        let whenLabel = '';
+        if (when && !Number.isNaN(when.getTime())) {
+            const isToday = when.toDateString() === new Date().toDateString();
+            whenLabel = isToday
+                ? when.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+                : when.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+        }
 
         li.innerHTML = `
       <span class="history-orb${reverse ? ' history-orb--reverse' : ''}" aria-hidden="true">${reverse ? '↺' : '✓'}</span>
       <span class="history-info">
         <span class="history-label">${escapeHtml(label)}</span>
-        ${date ? `<span class="history-date">${escapeHtml(date)}</span>` : ''}
+        ${whenLabel ? `<span class="history-date">${escapeHtml(whenLabel)}</span>` : ''}
       </span>
     `;
         frag.appendChild(li);
@@ -774,6 +790,138 @@ function renderReferral() {
         ? `${n} friend${n === 1 ? '' : 's'} joined using your link.`
         : 'No referrals yet.';
     if (metaEl.textContent !== meta) metaEl.textContent = meta;
+}
+
+// ───────────────────────────── Avatar & streak ─────────────────────────────
+
+const AVATAR_OPTIONS = ['★', '☕', '🍜', '🍕', '🍰', '🥐', '🍣', '🌮', '🍦', '🍇', '🥑', '🌶️', '🐱', '🐶', '🌸', '⚡', '🔥', '🏆', '✨', '💎'];
+const AVATAR_KEY = 'omni_avatar_glyph';
+const AVATAR_DEFAULT = '★';
+
+function getAvatar() {
+    try { return localStorage.getItem(AVATAR_KEY) || AVATAR_DEFAULT; } catch { return AVATAR_DEFAULT; }
+}
+
+function setAvatar(glyph) {
+    try { localStorage.setItem(AVATAR_KEY, glyph); } catch { /* storage blocked */ }
+    const el = document.getElementById('card-avatar-glyph');
+    if (el) el.textContent = glyph;
+    const btn = document.getElementById('card-avatar');
+    if (btn) btn.title = `Avatar: ${glyph} — click to change`;
+}
+
+function renderAvatar() {
+    const el = document.getElementById('card-avatar-glyph');
+    if (el) el.textContent = getAvatar();
+}
+
+function setupAvatarPicker() {
+    const modal = document.getElementById('avatar-modal');
+    const picker = document.getElementById('avatar-picker');
+    const cardAvatar = document.getElementById('card-avatar');
+    if (!modal || !picker) return;
+
+    let current = getAvatar();
+
+    if (cardAvatar) {
+        cardAvatar.addEventListener('click', () => openAvatarPicker());
+    }
+
+    function openAvatarPicker() {
+        current = getAvatar();
+        picker.textContent = '';
+        const frag = document.createDocumentFragment();
+        AVATAR_OPTIONS.forEach((glyph, i) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'avatar-option' + (glyph === current ? ' is-selected' : '');
+            btn.style.setProperty('--i', String(i));
+            btn.textContent = glyph;
+            btn.setAttribute('aria-label', `Choose ${glyph} avatar`);
+            btn.addEventListener('click', () => {
+                current = glyph;
+                setAvatar(glyph);
+                [...picker.children].forEach((c) => c.classList.remove('is-selected'));
+                btn.classList.add('is-selected');
+                haptic(8);
+                setTimeout(() => closeAvatarPicker(), 180);
+            });
+            frag.appendChild(btn);
+        });
+        picker.appendChild(frag);
+        modal.hidden = false;
+        requestAnimationFrame(() => {
+            const first = picker.querySelector('.avatar-option');
+            if (first) first.focus();
+        });
+    }
+
+    function closeAvatarPicker() {
+        modal.hidden = true;
+    }
+
+    modal.querySelectorAll('[data-avatar-close]').forEach((el) => {
+        el.addEventListener('click', closeAvatarPicker);
+    });
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && !modal.hidden) closeAvatarPicker();
+    });
+}
+
+function renderStreak() {
+    const el = document.getElementById('card-streak');
+    const textEl = document.getElementById('card-streak-text');
+    if (!el || !textEl) return;
+    const streak = state.achievements?.streak?.current || 0;
+    if (streak >= 2) {
+        el.hidden = false;
+        textEl.textContent = `${streak}-day streak`;
+    } else {
+        el.hidden = true;
+        textEl.textContent = '';
+    }
+}
+
+// ───────────────────────────── Achievements / badges ─────────────────────────────
+
+function renderAchievements() {
+    const grid = document.getElementById('badge-grid');
+    const countEl = document.getElementById('achievements-count');
+    if (!grid) return;
+
+    const data = state.achievements;
+    if (!data || !Array.isArray(data.badges)) {
+        grid.innerHTML = '';
+        if (countEl) countEl.textContent = '';
+        return;
+    }
+
+    const unlockedCount = data.badges.filter((b) => b.unlocked).length;
+    if (countEl) {
+        countEl.textContent = `${unlockedCount}/${data.badges.length} unlocked`;
+    }
+
+    grid.textContent = '';
+    const frag = document.createDocumentFragment();
+    data.badges.forEach((badge, index) => {
+        const el = document.createElement('div');
+        el.className = `badge badge--${badge.tier} ${badge.unlocked ? 'badge--unlocked' : 'badge--locked'}`;
+        el.style.setProperty('--i', String(Math.min(index, 8)));
+        el.setAttribute('role', 'img');
+        el.setAttribute('aria-label', `${badge.name}: ${badge.unlocked ? 'unlocked' : `${badge.progress} of ${badge.target}`}`);
+
+        const pct = badge.target > 0 ? Math.min(100, (badge.progress / badge.target) * 100) : 0;
+        el.innerHTML = `
+      <span class="badge__medal" aria-hidden="true">${escapeHtml(badge.icon)}</span>
+      <span class="badge__name">${escapeHtml(badge.name)}</span>
+      <span class="badge__desc">${escapeHtml(badge.description)}</span>
+      <span class="badge__progress" aria-hidden="true">
+        <span class="badge__progress-fill" style="width:${pct}%"></span>
+      </span>
+    `;
+        frag.appendChild(el);
+    });
+    grid.appendChild(frag);
 }
 
 // ───────────────────────────── Stamp request ─────────────────────────────

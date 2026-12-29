@@ -4,9 +4,12 @@ import { httpError } from './http.js';
 
 export function normalizePhone(raw) {
   const digits = String(raw ?? '').replace(/\D/g, '');
-  if (!digits) return '';
-  if (digits.length === 10) return `91${digits}`;
-  if (digits.length >= 11 && digits.length <= 15) return digits;
+  // Locale-agnostic: the schema stores phone as a 10–15 digit identifier
+  // (constraint: ^[0-9]{10,15}$). We never force a country code — a 10-digit
+  // number is a valid national number anywhere, and an 11–15 digit number is
+  // assumed to already include its country code. Forcing "91" broke every
+  // non-Indian 10-digit phone.
+  if (digits.length >= 10 && digits.length <= 15) return digits;
   return '';
 }
 
@@ -20,6 +23,140 @@ function newToken() {
 
 function newCode() {
   return randomBytes(8).toString('hex').toUpperCase();
+}
+
+// ── Gamification: achievements, streaks, stats ───────────────────────────
+// Derived entirely from existing stamp_ledger data — no schema changes.
+// Each badge is defined once here; the front-end renders the gallery from it.
+
+export const ACHIEVEMENTS = [
+  { id: 'first_step',  name: 'First Step',   description: 'Collect your first stamp',            icon: '★', tier: 'bronze', stat: 'awards',     target: 1  },
+  { id: 'collector',   name: 'Collector',    description: 'Collect 5 stamps',                     icon: '✦', tier: 'bronze', stat: 'awards',     target: 5  },
+  { id: 'centurion',   name: 'Centurion',    description: 'Collect 10 stamps',                   icon: '⚡', tier: 'silver', stat: 'awards',     target: 10 },
+  { id: 'loyalist',    name: 'Loyalist',     description: 'Collect 25 stamps',                   icon: '♛', tier: 'gold',   stat: 'awards',     target: 25 },
+  { id: 'cycle_hero',  name: 'Cycle Hero',   description: 'Complete a full reward cycle',       icon: '🏆', tier: 'silver', stat: 'cycles',     target: 1  },
+  { id: 'on_fire',     name: 'On Fire',      description: 'Collect stamps 3 days in a row',      icon: '🔥', tier: 'bronze', stat: 'streak',     target: 3  },
+  { id: 'unstoppable', name: 'Unstoppable',  description: 'Collect stamps 7 days in a row',      icon: '🌋', tier: 'gold',   stat: 'streak',     target: 7  },
+  { id: 'ambassador',  name: 'Ambassador',   description: 'Refer a friend who qualifies',        icon: '✨', tier: 'silver', stat: 'referrals',  target: 1  },
+];
+
+function customerTimeZone() {
+  const zone = String(process.env.BUSINESS_TIMEZONE || 'Asia/Kolkata').trim() || 'Asia/Kolkata';
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: zone }).format(new Date());
+    return zone;
+  } catch {
+    return 'UTC';
+  }
+}
+
+function ymd(date) {
+  return new Date(date).toISOString().slice(0, 10);
+}
+
+// Today's date (YYYY-MM-DD) in the business timezone.
+function todayInTz(tz) {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(new Date());
+}
+
+function shiftDay(dateStr, delta) {
+  const d = new Date(`${dateStr}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + delta);
+  return ymd(d);
+}
+
+// Current consecutive-day streak ending today or yesterday.
+function currentStreak(daySet, today) {
+  let cursor = today;
+  if (!daySet.has(cursor)) cursor = shiftDay(today, -1);
+  let streak = 0;
+  while (daySet.has(cursor)) {
+    streak += 1;
+    cursor = shiftDay(cursor, -1);
+  }
+  return streak;
+}
+
+function longestStreak(sortedDays) {
+  let best = 0;
+  let run = 0;
+  let prev = null;
+  for (const day of sortedDays) {
+    run = prev && shiftDay(prev, 1) === day ? run + 1 : 1;
+    if (run > best) best = run;
+    prev = day;
+  }
+  return best;
+}
+
+async function computeGamification(cardId, customerId, referralQualifiedCount) {
+  const tz = customerTimeZone();
+  const today = todayInTz(tz);
+
+  const [awardRow] = await db`
+    select
+      count(*)::int                                                  as total_awards,
+      count(distinct cycle)::int                                    as cycles_seen,
+      min(created_at)::text                                         as first_award_at
+    from stamp_ledger
+    where card_id = ${cardId} and type = 'award'`;
+
+  const [rewardRow] = await db`
+    select count(*)::int as rewards_earned
+    from rewards
+    where card_id = ${cardId} and status in ('available', 'redeemed')`;
+
+  const daysRows = await db`
+    select distinct date_trunc('day', created_at at time zone ${tz})::date::text as day
+    from stamp_ledger
+    where card_id = ${cardId} and type = 'award'
+    order by day desc`;
+
+  const days = daysRows.map((r) => r.day);
+  const daySet = new Set(days);
+  const totalAwards = Number(awardRow?.total_awards || 0);
+  const cyclesCompleted = Number(rewardRow?.rewards_earned || 0);
+  const streak = currentStreak(daySet, today);
+  const longest = longestStreak([...days].sort());
+
+  const stats = {
+    total_awards: totalAwards,
+    cycles_completed: cyclesCompleted,
+    current_streak: streak,
+    longest_streak: longest,
+    referrals_qualified: Number(referralQualifiedCount || 0),
+    member_since: awardRow?.first_award_at || null,
+  };
+
+  const statValues = {
+    awards: totalAwards,
+    cycles: cyclesCompleted,
+    streak: streak,
+    referrals: Number(referralQualifiedCount || 0),
+  };
+
+  const badges = ACHIEVEMENTS.map((badge) => {
+    const current = statValues[badge.stat] ?? 0;
+    const unlocked = current >= badge.target;
+    return {
+      id: badge.id,
+      name: badge.name,
+      description: badge.description,
+      icon: badge.icon,
+      tier: badge.tier,
+      unlocked,
+      progress: Math.min(current, badge.target),
+      target: badge.target,
+    };
+  });
+
+  return {
+    badges,
+    stats,
+    streak: { current: streak, longest },
+  };
 }
 
 function requireToken(token) {
@@ -120,6 +257,12 @@ export async function getCardPayload(token) {
     order by created_at desc
     limit 1`;
 
+  const gamification = await computeGamification(
+    row.card_id,
+    row.customer_id,
+    referrals[0]?.qualified_count,
+  );
+
   return {
     business: {
       id: row.business_id,
@@ -157,6 +300,7 @@ export async function getCardPayload(token) {
           reviewed_at: last[0].decided_at,
         }
       : null,
+    achievements: gamification,
   };
 }
 
@@ -294,43 +438,53 @@ export async function loginCustomer({ token, phone, name }) {
 export async function requestStamp(token) {
   const tokenValue = requireToken(token);
 
-  return tx(async (tx) => {
-    const cards = await tx`
-      select c.id, c.cycle, c.business_id, b.stamp_target, cu.status as customer_status
-      from loyalty_cards c
-      join customers cu on cu.id = c.customer_id
-      join businesses b on b.id = c.business_id
-      where c.card_token = ${tokenValue}
-      for update of c`;
-    if (!cards[0]) throw httpError(404, 'CARD_NOT_FOUND', 'This card could not be found.');
-    assertActiveCustomer(cards[0].customer_status);
-    const card = cards[0];
-    const target = Number(card.stamp_target || 0);
+  try {
+    return await tx(async (tx) => {
+      const cards = await tx`
+        select c.id, c.cycle, c.business_id, b.stamp_target, cu.status as customer_status
+        from loyalty_cards c
+        join customers cu on cu.id = c.customer_id
+        join businesses b on b.id = c.business_id
+        where c.card_token = ${tokenValue}
+        for update of c`;
+      if (!cards[0]) throw httpError(404, 'CARD_NOT_FOUND', 'This card could not be found.');
+      assertActiveCustomer(cards[0].customer_status);
+      const card = cards[0];
+      const target = Number(card.stamp_target || 0);
 
-    const pending = await tx`
-      select id from stamp_requests
-      where card_id = ${card.id} and status = 'pending'
-      limit 1`;
-    if (pending[0]) throw httpError(409, 'REQUEST_PENDING', 'You already have a stamp request waiting.');
+      const pending = await tx`
+        select id from stamp_requests
+        where card_id = ${card.id} and status = 'pending'
+        limit 1`;
+      if (pending[0]) throw httpError(409, 'REQUEST_PENDING', 'You already have a stamp request waiting.');
 
-    const [balanceRow] = await tx`
-      select coalesce(sum(case when type = 'award' then 1 else -1 end), 0)::int as balance
-      from stamp_ledger
-      where card_id = ${card.id} and cycle = ${card.cycle}`;
-    const balance = Number(balanceRow?.balance || 0);
+      const [balanceRow] = await tx`
+        select coalesce(sum(case when type = 'award' then 1 else -1 end), 0)::int as balance
+        from stamp_ledger
+        where card_id = ${card.id} and cycle = ${card.cycle}`;
+      const balance = Number(balanceRow?.balance || 0);
 
-    const [reward] = await tx`
-      select id from rewards
-      where card_id = ${card.id} and cycle = ${card.cycle} and status = 'available'
-      limit 1`;
-    if (reward || (target > 0 && balance >= target)) {
-      throw httpError(409, 'CYCLE_COMPLETE', 'Reward ready — ask staff to redeem it.');
+      const [reward] = await tx`
+        select id from rewards
+        where card_id = ${card.id} and cycle = ${card.cycle} and status = 'available'
+        limit 1`;
+      if (reward || (target > 0 && balance >= target)) {
+        throw httpError(409, 'CYCLE_COMPLETE', 'Reward ready — ask staff to redeem it.');
+      }
+
+      const created = await tx`
+        insert into stamp_requests (business_id, card_id, status)
+        values (${card.business_id}, ${card.id}, 'pending')
+        returning id`;
+      return { status: 'pending', request_id: created[0].id };
+    });
+  } catch (err) {
+    // Lost a race with a simultaneous request for the same card: the partial
+    // unique index on pending requests rejects the duplicate insert. Report it
+    // as "already pending" rather than an internal error.
+    if (err?.code === '23505' && /one_pending_per_card/.test(String(err.constraint || ''))) {
+      throw httpError(409, 'REQUEST_PENDING', 'You already have a stamp request waiting.');
     }
-
-    const created = await tx`
-      insert into stamp_requests (business_id, card_id, status)
-      values (${card.business_id}, ${card.id}, 'pending')
-      returning id`;
-    return { status: 'pending', request_id: created[0].id };
-  });
+    throw err;
+  }
 }

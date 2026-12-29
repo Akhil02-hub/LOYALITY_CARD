@@ -242,7 +242,7 @@ Use a different port if needed:
 $env:PORT=5500; npm run dev
 ```
 
-Set `HOST=0.0.0.0` to test from a phone on the same network.
+The dev server binds to `0.0.0.0` by default so it is reachable from the live preview and other devices on the same network. Set `HOST=127.0.0.1` to restrict it to the local machine.
 
 ### Using another static server
 
@@ -267,7 +267,7 @@ All values are **server-side only**. There are no public browser config variable
 | `BUSINESS_SLUG` | Optional | Business slug managed by the admin dashboard (default `default`) |
 | `BUSINESS_TIMEZONE` | Optional | IANA timezone used for the "stamps today" count (default `Asia/Kolkata`; invalid values fall back to `UTC`) |
 | `ADMIN_SESSION_HOURS` | Optional | Admin session lifetime in hours (default `8`) |
-| `PORT` / `HOST` | Optional | Local dev server port (default `3000`) and bind address (default `127.0.0.1`) |
+| `PORT` / `HOST` | Optional | Local dev server port (default `3000`) and bind address (default `0.0.0.0`; set `127.0.0.1` for localhost-only) |
 
 Notes:
 
@@ -365,6 +365,18 @@ Common error codes: `INVALID_CREDENTIALS`, `TOO_MANY_ATTEMPTS`, `UNAUTHENTICATED
 | `npm run dev:vercel` | Run `vercel dev` instead (requires Vercel CLI) |
 | `npm run build` | Build `dist/` with only the public site files |
 | `npm run vendor` | Refresh `vendor/qrcode.min.js` from jsDelivr |
+| `npm test` | Run the end-to-end API test suite against a real in-memory Postgres (PGlite) |
+
+### Testing
+
+`npm test` exercises the entire API — registration, referrals, login, stamp
+requests, admin approval/rejection, reward unlock/redeem, reversals, referral
+qualification, authorization and edge cases — by running the real `api/*.js`
+handlers against a real Postgres engine ([PGlite](https://github.com/electric-sql/pglite),
+a WASM build of Postgres) with no external database required. The harness copies
+`api/` to `test/.build/api`, swaps in a PGlite-backed `db.js`, applies
+`schema/neon.sql`, and drives each endpoint with mock requests. Add new cases to
+`test/run-tests.mjs`.
 
 ---
 
