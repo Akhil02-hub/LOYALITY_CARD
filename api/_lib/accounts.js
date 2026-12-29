@@ -21,6 +21,8 @@ export function defaultName(email) {
     .slice(0, 60);
 }
 
+let fallbackWarned = false;
+
 export function readAccounts(env = process.env) {
   const accounts = [];
   const seen = new Set();
@@ -64,6 +66,13 @@ export function readAccounts(env = process.env) {
       role: 'owner',
       canApprove: true,
     });
+    if (!fallbackWarned) {
+      fallbackWarned = true;
+      console.warn(
+        `[accounts] OWNER_EMAIL/OWNER_PASSWORD are unset — using the built-in dev fallback (${DEFAULT_OWNER_EMAIL}). ` +
+        'Set OWNER_EMAIL and OWNER_PASSWORD before deploying.'
+      );
+    }
   }
 
   const slots = new Set();

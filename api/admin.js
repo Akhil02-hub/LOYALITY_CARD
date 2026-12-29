@@ -117,7 +117,7 @@ function businessTimeZone() {
 async function resolveBusiness(slug) {
   const cleanSlug = String(slug ?? '').trim() || 'default';
   const rows = await db`
-    select id, name, slug, logo_url, accent_color, stamp_target, reward_description
+    select id, name, slug, logo_url, accent_color, stamp_target, qualifying_product, reward_description
     from businesses
     where slug = ${cleanSlug}
     limit 1`;
@@ -125,6 +125,35 @@ async function resolveBusiness(slug) {
     throw httpError(500, 'BUSINESS_NOT_FOUND', `No business found for slug "${cleanSlug}". Run schema/neon.sql or set BUSINESS_SLUG.`);
   }
   return rows[0];
+}
+
+// Ensure the configured business exists, creating the default seed row on
+// first-run so login works without manually running schema/neon.sql.
+// Idempotent: a no-op once the business row is present.
+async function ensureBusiness(slug) {
+  const cleanSlug = String(slug ?? '').trim() || 'default';
+  const rows = await db`
+    select id, name, slug, logo_url, accent_color, stamp_target, qualifying_product, reward_description
+    from businesses
+    where slug = ${cleanSlug}
+    limit 1`;
+  if (rows[0]) return rows[0];
+
+  // Mirror schema/neon.sql's seed so an auto-provisioned business matches the
+  // intended defaults (target 6, a qualifying product, a reward description).
+  const seeded = await db`
+    insert into businesses (name, slug, accent_color, stamp_target, qualifying_product, reward_description)
+    values (
+      ${cleanSlug === 'default' ? 'Your Restaurant' : cleanSlug},
+      ${cleanSlug},
+      '#142B23',
+      6,
+      'Coffee',
+      'One free eligible product'
+    )
+    on conflict (slug) do update set name = excluded.name
+    returning id, name, slug, logo_url, accent_color, stamp_target, qualifying_product, reward_description`;
+  return seeded[0];
 }
 
 async function recordAudit(tx, businessId, action, actorId, targetId, metadata = {}) {
@@ -141,6 +170,7 @@ function publicBusiness(b) {
     logo_url: b.logo_url,
     accent_color: b.accent_color,
     stamp_target: b.stamp_target,
+    qualifying_product: b.qualifying_product,
     reward_description: b.reward_description,
   };
 }
@@ -404,44 +434,54 @@ async function createStampRequest(res, session, cardIdRaw) {
   const businessId = session.business.id;
   const cardId = requireUuid(cardIdRaw, 'cardId');
 
-  const result = await tx(async (tx) => {
-    const cards = await tx`
-      select c.id, c.cycle, c.business_id, b.stamp_target, cu.status as customer_status
-      from loyalty_cards c
-      join customers cu on cu.id = c.customer_id
-      join businesses b on b.id = c.business_id
-      where c.id = ${cardId} and c.business_id = ${businessId}
-      for update of c`;
-    if (!cards[0]) throw httpError(404, 'CARD_NOT_FOUND', 'This card could not be found.');
-    assertActiveCustomer(cards[0].customer_status);
-    const card = cards[0];
+  let result;
+  try {
+    result = await tx(async (tx) => {
+      const cards = await tx`
+        select c.id, c.cycle, c.business_id, b.stamp_target, cu.status as customer_status
+        from loyalty_cards c
+        join customers cu on cu.id = c.customer_id
+        join businesses b on b.id = c.business_id
+        where c.id = ${cardId} and c.business_id = ${businessId}
+        for update of c`;
+      if (!cards[0]) throw httpError(404, 'CARD_NOT_FOUND', 'This card could not be found.');
+      assertActiveCustomer(cards[0].customer_status);
+      const card = cards[0];
 
-    const pending = await tx`
-      select id from stamp_requests
-      where card_id = ${card.id} and status = 'pending'
-      limit 1`;
-    if (pending[0]) throw httpError(409, 'REQUEST_PENDING', 'This card already has a pending request.');
+      const pending = await tx`
+        select id from stamp_requests
+        where card_id = ${card.id} and status = 'pending'
+        limit 1`;
+      if (pending[0]) throw httpError(409, 'REQUEST_PENDING', 'This card already has a pending request.');
 
-    const [reward] = await tx`
-      select id from rewards
-      where card_id = ${card.id} and cycle = ${card.cycle} and status = 'available'
-      limit 1`;
-    const [balanceRow] = await tx`
-      select coalesce(sum(case when type = 'award' then 1 else -1 end), 0)::int as balance
-      from stamp_ledger
-      where card_id = ${card.id} and cycle = ${card.cycle}`;
-    const target = Number(card.stamp_target || 0);
-    if (reward || (target > 0 && Number(balanceRow?.balance || 0) >= target)) {
-      throw httpError(409, 'CYCLE_COMPLETE', 'Customer already has a reward waiting. Redeem it first.');
+      const [reward] = await tx`
+        select id from rewards
+        where card_id = ${card.id} and cycle = ${card.cycle} and status = 'available'
+        limit 1`;
+      const [balanceRow] = await tx`
+        select coalesce(sum(case when type = 'award' then 1 else -1 end), 0)::int as balance
+        from stamp_ledger
+        where card_id = ${card.id} and cycle = ${card.cycle}`;
+      const target = Number(card.stamp_target || 0);
+      if (reward || (target > 0 && Number(balanceRow?.balance || 0) >= target)) {
+        throw httpError(409, 'CYCLE_COMPLETE', 'Customer already has a reward waiting. Redeem it first.');
+      }
+
+      const created = await tx`
+        insert into stamp_requests (business_id, card_id, requested_by, status)
+        values (${businessId}, ${card.id}, ${staffId}, 'pending')
+        returning id`;
+      await recordAudit(tx, businessId, 'stamp_request_created', staffId, created[0].id, { card_id: card.id });
+      return { ok: true, request_id: created[0].id };
+    });
+  } catch (err) {
+    // Two staff clicked "+ Stamp" at the same instant: the partial unique index on
+    // pending requests rejects the duplicate. Surface it as a clean conflict.
+    if (err?.code === '23505' && /one_pending_per_card/.test(String(err.constraint || ''))) {
+      throw httpError(409, 'REQUEST_PENDING', 'This card already has a pending request.');
     }
-
-    const created = await tx`
-      insert into stamp_requests (business_id, card_id, requested_by, status)
-      values (${businessId}, ${card.id}, ${staffId}, 'pending')
-      returning id`;
-    await recordAudit(tx, businessId, 'stamp_request_created', staffId, created[0].id, { card_id: card.id });
-    return { ok: true, request_id: created[0].id };
-  });
+    throw err;
+  }
 
   sendJson(res, 200, result);
 }
@@ -468,7 +508,7 @@ async function handleLogin(req, res, method) {
     return;
   }
 
-  const business = await resolveBusiness(process.env.BUSINESS_SLUG);
+  const business = await ensureBusiness(process.env.BUSINESS_SLUG);
   const staff = await db`
     insert into staff_users (business_id, email, username, role, status, can_approve)
     values (${business.id}, ${account.email}, ${account.name}, ${account.role}, 'active', ${account.canApprove})
@@ -553,6 +593,147 @@ async function handle(req, res) {
       pending: pending.count,
       stamps_today: today.count,
     });
+    return;
+  }
+
+  if (action === 'insights') {
+    assertMethod(method, ['GET']);
+    const timeZone = businessTimeZone();
+
+    // 14-day stamp series (awards per day + unique collecting customers).
+    const series = await db`
+      with days as (
+        select date_trunc('day', now() at time zone ${timeZone}) - (n * interval '1 day') as d
+        from generate_series(0, 13) as n
+      )
+      select
+        to_char(days.d, 'YYYY-MM-DD')                    as date,
+        to_char(days.d, 'Mon DD')                        as label,
+        coalesce(count(led.id), 0)::int                  as stamps,
+        coalesce(count(distinct led.card_id), 0)::int    as customers
+      from days
+      left join stamp_ledger led
+        on led.business_id = ${businessId}
+       and led.type = 'award'
+       and date_trunc('day', led.created_at at time zone ${timeZone}) = days.d
+      group by days.d
+      order by days.d`;
+
+    const [totals] = await db`
+      select
+        (select count(*)::int from stamp_ledger where business_id = ${businessId} and type = 'award')            as stamps,
+        (select count(*)::int from rewards where business_id = ${businessId} and status = 'available')          as rewards_available,
+        (select count(*)::int from customers where business_id = ${businessId})                                 as customers,
+        (select coalesce(sum(qualified_count), 0)::int from referrals r
+           join customers cu on cu.id = r.customer_id
+           join loyalty_cards c on c.id = cu.id
+          where c.business_id = ${businessId})                                                             as referrals_qualified,
+        (select count(*)::int from stamp_requests where business_id = ${businessId} and status = 'approved')   as approved,
+        (select count(*)::int from stamp_requests where business_id = ${businessId} and status = 'rejected')   as rejected`;
+
+    const topCustomers = await db`
+      select cu.name as name,
+             count(led.id)::int as stamps,
+             count(distinct led.cycle)::int as cycles
+      from stamp_ledger led
+      join loyalty_cards c on c.id = led.card_id
+      join customers cu on cu.id = c.customer_id
+      where led.business_id = ${businessId} and led.type = 'award'
+      group by cu.id, cu.name
+      order by stamps desc, cu.name asc
+      limit 5`;
+
+    const decided = Number(totals.approved) + Number(totals.rejected);
+    const peak = series.reduce(
+      (best, row) => (Number(row.stamps) > Number(best?.stamps || 0) ? row : best),
+      null,
+    );
+
+    sendJson(res, 200, {
+      ok: true,
+      range_days: 14,
+      series: series.map((row) => ({
+        date: row.date,
+        label: row.label,
+        stamps: Number(row.stamps),
+        customers: Number(row.customers),
+      })),
+      totals: {
+        stamps: Number(totals.stamps),
+        rewards_available: Number(totals.rewards_available),
+        customers: Number(totals.customers),
+        referrals_qualified: Number(totals.referrals_qualified),
+        approval_rate: decided > 0 ? Number(totals.approved) / decided : 0,
+      },
+      peak: peak ? { date: peak.date, label: peak.label, stamps: Number(peak.stamps) } : null,
+      top_customers: topCustomers.map((row) => ({
+        name: row.name,
+        stamps: Number(row.stamps),
+        cycles: Number(row.cycles),
+      })),
+    });
+    return;
+  }
+
+  if (action === 'export') {
+    assertMethod(method, ['GET', 'POST']);
+    const type = String(req.body?.type || (req.query && req.query.type) || 'customers').trim();
+    const csvEscape = (value) => {
+      const cell = String(value ?? '');
+      return /[",\n]/.test(cell) ? `"${cell.replace(/"/g, '""')}"` : cell;
+    };
+    const header = (cols) => cols.join(',');
+    const rows = [];
+
+    if (type === 'customers') {
+      const data = await db`
+        select cu.name, cu.phone, cu.status, cu.created_at,
+               c.id as card_id, c.card_token,
+               (select coalesce(sum(case when l.type = 'award' then 1 else -1 end), 0)
+                  from stamp_ledger l where l.card_id = c.id and l.cycle = c.cycle) as balance
+        from customers cu
+        join loyalty_cards c on c.customer_id = cu.id
+        where cu.business_id = ${businessId}
+        order by cu.created_at desc`;
+      rows.push(header(['Name', 'Phone', 'Status', 'Joined', 'Card ID', 'Balance']));
+      for (const r of data) {
+        rows.push([r.name, r.phone, r.status, r.created_at, r.card_id, r.balance].map(csvEscape).join(','));
+      }
+    } else if (type === 'history') {
+      const data = await db`
+        select l.created_at, cu.name as customer, l.type, l.stamp_number, l.cycle,
+               cu.phone, st.username as staff
+        from stamp_ledger l
+        join loyalty_cards c on c.id = l.card_id
+        join customers cu on cu.id = c.customer_id
+        left join staff_users st on st.id = l.staff_id
+        where l.business_id = ${businessId}
+        order by l.created_at desc
+        limit 1000`;
+      rows.push(header(['Date', 'Customer', 'Phone', 'Type', 'Stamp #', 'Cycle', 'Staff']));
+      for (const r of data) {
+        rows.push([r.created_at, r.customer, r.phone, r.type, r.stamp_number, r.cycle, r.staff].map(csvEscape).join(','));
+      }
+    } else if (type === 'pending') {
+      const data = await db`
+        select r.created_at, cu.name as customer, r.card_id, r.status, r.note,
+               st.username as staff
+        from stamp_requests r
+        join loyalty_cards c on c.id = r.card_id
+        join customers cu on cu.id = c.customer_id
+        left join staff_users st on st.id = r.requested_by
+        where r.business_id = ${businessId}
+        order by r.created_at desc`;
+      rows.push(header(['Date', 'Customer', 'Card ID', 'Status', 'Note', 'Staff']));
+      for (const r of data) {
+        rows.push([r.created_at, r.customer, r.card_id, r.status, r.note, r.staff].map(csvEscape).join(','));
+      }
+    } else {
+      throw httpError(400, 'EXPORT_TYPE_INVALID', 'Unknown export type. Use customers, history or pending.');
+    }
+
+    const csv = `\uFEFF${rows.join('\n')}\n`; // BOM so Excel reads UTF-8 correctly
+    sendJson(res, 200, { ok: true, filename: `loyalty-${type}-${Date.now()}.csv`, csv });
     return;
   }
 

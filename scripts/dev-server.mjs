@@ -21,7 +21,9 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 loadEnvFiles(root, ['.env', '.env.local']);
 
 const port = Number(process.env.PORT || 3000);
-const host = process.env.HOST || '127.0.0.1';
+// Bind to all interfaces by default so the dev server is reachable from the
+// live preview / tunneled host. Set HOST=127.0.0.1 to restrict to localhost.
+const host = process.env.HOST || '0.0.0.0';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -154,9 +156,9 @@ function handleStatic(req, res, pathname, search) {
     return;
   }
 
-  // Mirrors the /terms -> /terms.html redirect in vercel.json.
+  // Mirrors the /terms -> /terms.html redirect in vercel.json (permanent: true → 301).
   if (pathname === '/terms') {
-    res.writeHead(308, { Location: `/terms.html${search}`, 'Content-Type': 'text/plain; charset=utf-8' });
+    res.writeHead(301, { Location: `/terms.html${search}`, 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('Moved Permanently');
     return;
   }
@@ -241,6 +243,7 @@ const server = createServer(async (req, res) => {
 });
 
 server.listen(port, host, () => {
-  console.log(`Omni Loyalty dev server: http://${host}:${port}/`);
-  console.log(`Admin dashboard:         http://${host}:${port}/admin/`);
+  console.log(`Omni Loyalty dev server listening on ${host}:${port}`);
+  console.log(`Customer card:         http://127.0.0.1:${port}/`);
+  console.log(`Admin dashboard:       http://127.0.0.1:${port}/admin/`);
 });

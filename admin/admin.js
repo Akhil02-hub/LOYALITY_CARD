@@ -24,6 +24,7 @@ const state = {
   authenticated: false,
   authInProgress: false,
   customerUrl: '',
+  customersFilter: '',
   data: { pending: [], customers: [], history: [], rewards: [], audit: [], staffList: [] },
 };
 
@@ -155,6 +156,15 @@ function formatTime(iso) {
   if (Number.isNaN(d.getTime())) return '—';
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
     + ' · ' + d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+}
+
+// Compact number formatting for stat tiles: 1234 → 1.2k, 1200000 → 1.2M.
+function fmt(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return '—';
+  if (Math.abs(n) < 1000) return String(n);
+  if (Math.abs(n) < 1_000_000) return `${(n / 1000).toFixed(n % 1000 === 0 ? 0 : 1)}k`;
+  return `${(n / 1_000_000).toFixed(1)}M`;
 }
 
 // ───────────────────────────── Toast ─────────────────────────────
@@ -432,6 +442,10 @@ function resetDashboardUi() {
     const tbody = $(id);
     if (tbody) tbody.textContent = '';
   });
+  state.customersFilter = '';
+  const search = $('customers-search');
+  if (search) search.value = '';
+  setText('customers-count', '');
   const urlEl = $('admin-site-url');
   if (urlEl) urlEl.textContent = '—';
   const qrBox = $('admin-site-qr');
@@ -939,6 +953,7 @@ async function loadView(view) {
     else if (view === 'customers') await loadCustomers();
     else if (view === 'history') await loadHistory();
     else if (view === 'rewards') await loadRewards();
+    else if (view === 'insights') await loadInsights();
     else if (view === 'audit') await loadAudit();
     else if (view === 'staff') await loadStaff();
   } catch (err) {
@@ -1209,12 +1224,26 @@ function renderCustomers() {
   if (!tbody) return;
   tbody.textContent = '';
 
-  if (!state.data.customers.length) {
+  const all = state.data.customers;
+  const filter = state.customersFilter.trim().toLowerCase();
+  const customers = filter
+    ? all.filter((c) => String(c.name || '').toLowerCase().includes(filter))
+    : all;
+
+  // Surface how many match so a no-result search is obvious rather than a blank table.
+  setText('customers-count', filter ? `${customers.length} of ${all.length}` : `${all.length}`);
+
+  if (!all.length) {
     tbody.innerHTML = '<tr><td colspan="5" class="empty">No customers yet.</td></tr>';
     return;
   }
 
-  state.data.customers.forEach(c => {
+  if (!customers.length) {
+    tbody.innerHTML = `<tr><td colspan="5" class="empty">No customers match “${escapeHtml(state.customersFilter)}”.</td></tr>`;
+    return;
+  }
+
+  customers.forEach(c => {
     const cardId = c.card_id || '';
     const inactive = c.status && c.status !== 'active';
     const available = Number(c.available_rewards) || 0;
@@ -1410,6 +1439,219 @@ async function redeemReward(id, btn) {
   }
 }
 
+// ───────────────────────────── Insights ─────────────────────────────
+
+async function loadInsights() {
+  if (!state.business?.id) return;
+  let payload;
+  try {
+    payload = await adminApi('insights');
+  } catch (err) {
+    console.error(err);
+    if (err?.code !== 'UNAUTHENTICATED') toast('Could not load insights');
+    return;
+  }
+  state.data.insights = payload;
+  renderInsights(payload);
+}
+
+function renderInsights(data) {
+  renderInsightsStats(data);
+  renderInsightsChart(data);
+  renderTopCustomers(data);
+  renderGlance(data);
+}
+
+function renderInsightsStats(data) {
+  const host = $('insights-stats');
+  if (!host) return;
+  const t = data.totals || {};
+  const peak = data.peak;
+  const tiles = [
+    { label: 'Stamps collected', value: fmt(t.stamps), icon: '★' },
+    { label: 'Rewards ready', value: fmt(t.rewards_available), icon: '🎁' },
+    { label: 'Members', value: fmt(t.customers), icon: '👥' },
+    { label: 'Referrals qualified', value: fmt(t.referrals_qualified), icon: '✨' },
+    { label: 'Approval rate', value: `${Math.round((t.approval_rate || 0) * 100)}%`, icon: '✓' },
+    { label: 'Best day', value: peak ? peak.stamps : 0, sub: peak ? peak.label : '—', icon: '📈' },
+  ];
+  host.textContent = '';
+  const frag = document.createDocumentFragment();
+  tiles.forEach((tile, i) => {
+    const el = document.createElement('div');
+    el.className = 'stat-card insight-tile';
+    el.style.setProperty('--i', String(Math.min(i, 5)));
+    el.innerHTML = `
+      <span class="stat-icon" aria-hidden="true">${tile.icon}</span>
+      <div class="stat-body">
+        <span class="stat-value">${escapeHtml(String(tile.value))}</span>
+        <span class="stat-label">${escapeHtml(tile.label)}</span>
+        ${tile.sub ? `<span class="stat-sub">${escapeHtml(tile.sub)}</span>` : ''}
+      </div>`;
+    frag.appendChild(el);
+  });
+  host.appendChild(frag);
+
+  const peakEl = $('insights-peak');
+  if (peakEl && peak) {
+    peakEl.textContent = `Peak: ${peak.stamps} on ${peak.label}`;
+  } else if (peakEl) {
+    peakEl.textContent = '';
+  }
+}
+
+function renderInsightsChart(data) {
+  const svg = $('stamps-chart');
+  if (!svg) return;
+  const series = (data.series || []).map((d) => ({
+    ...d,
+    stamps: Number(d.stamps) || 0,
+    customers: Number(d.customers) || 0,
+  }));
+
+  const W = 700, H = 240;
+  const padL = 34, padR = 12, padT = 16, padB = 30;
+  const innerW = W - padL - padR;
+  const innerH = H - padT - padB;
+
+  const maxStamps = Math.max(1, ...series.map((d) => d.stamps));
+  const maxCustomers = Math.max(1, ...series.map((d) => d.customers));
+  // Scale both series to the same axis so relative volume is comparable.
+  const axisMax = Math.max(maxStamps, maxCustomers);
+
+  const barW = innerW / series.length;
+  const gap = Math.min(10, barW * 0.35);
+  const groups = series.map((d, i) => {
+    const x = padL + i * barW;
+    const barH = innerH * (d.stamps / axisMax);
+    const cx = x + (barW - gap) / 2;
+    const cy = padT + innerH - barH;
+    return { ...d, x, cx, cy, barH, cw: barW - gap };
+  });
+
+  // Gridlines + Y labels
+  const ticks = 4;
+  let grid = '';
+  for (let t = 0; t <= ticks; t++) {
+    const y = padT + (innerH / ticks) * t;
+    const val = Math.round(axisMax * (1 - t / ticks));
+    grid += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" class="chart-grid"/>`;
+    grid += `<text x="${padL - 8}" y="${y + 4}" class="chart-axis">${val}</text>`;
+  }
+
+  // Bars
+  let bars = '';
+  groups.forEach((g) => {
+    bars += `<rect x="${g.cx}" y="${g.cy}" width="${g.cw}" height="${Math.max(0, g.barH)}" rx="4" class="chart-bar">
+      <animate attributeName="height" from="0" to="${Math.max(0, g.barH)}" dur="0.6s" begin="${g.x * 0.0008}s" fill="freeze"/>
+      <animate attributeName="y" from="${padT + innerH}" to="${g.cy}" dur="0.6s" begin="${g.x * 0.0008}s" fill="freeze"/>
+    </rect>`;
+  });
+
+  // X labels (every other to avoid crowding)
+  let labels = '';
+  groups.forEach((g, i) => {
+    if (i % 2 === 0 || i === groups.length - 1) {
+      const cx = g.x + barW / 2;
+      labels += `<text x="${cx}" y="${H - 8}" class="chart-axis" text-anchor="middle">${escapeHtml(g.label)}</text>`;
+    }
+  });
+
+  const defs = `<defs>
+    <linearGradient id="barGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#F1D9A7"/>
+      <stop offset="55%" stop-color="#C9A76B"/>
+      <stop offset="100%" stop-color="#A5834A"/>
+    </linearGradient>
+  </defs>`;
+
+  svg.innerHTML = `${defs}${grid}${bars}${labels}`;
+  svg.setAttribute('aria-label',
+    `Bar chart: stamps collected per day over the last 14 days, ranging from 0 to ${axisMax}`);
+}
+
+function renderTopCustomers(data) {
+  const host = $('top-customers');
+  if (!host) return;
+  const list = data.top_customers || [];
+  if (!list.length) {
+    host.innerHTML = '<li class="top-empty">No stamps collected yet.</li>';
+    return;
+  }
+  const max = Math.max(1, ...list.map((c) => c.stamps));
+  host.textContent = '';
+  list.forEach((c, i) => {
+    const li = document.createElement('li');
+    li.className = 'top-item';
+    li.style.setProperty('--i', String(Math.min(i, 5)));
+    const pct = Math.round((c.stamps / max) * 100);
+    li.innerHTML = `
+      <span class="top-rank">${i + 1}</span>
+      <div class="top-info">
+        <span class="top-name">${escapeHtml(c.name || '—')}</span>
+        <span class="top-bar"><span class="top-bar-fill" style="width:${pct}%"></span></span>
+      </div>
+      <span class="top-stamps">${escapeHtml(String(c.stamps))}</span>`;
+    host.appendChild(li);
+  });
+}
+
+function renderGlance(data) {
+  const host = $('glance-list');
+  if (!host) return;
+  const t = data.totals || {};
+  const rows = [
+    { label: 'Total stamps', value: fmt(t.stamps) },
+    { label: 'Rewards available', value: fmt(t.rewards_available) },
+    { label: 'Members', value: fmt(t.customers) },
+    { label: 'Referrals qualified', value: fmt(t.referrals_qualified) },
+    { label: 'Approval rate', value: `${Math.round((t.approval_rate || 0) * 100)}%` },
+  ];
+  host.textContent = '';
+  const frag = document.createDocumentFragment();
+  rows.forEach((r) => {
+    const el = document.createElement('div');
+    el.className = 'glance-row';
+    el.innerHTML = `
+      <span class="glance-label">${escapeHtml(r.label)}</span>
+      <span class="glance-value">${escapeHtml(r.value)}</span>`;
+    frag.appendChild(el);
+  });
+  host.appendChild(frag);
+}
+
+async function handleExport(type, btn) {
+  if (!type) return;
+  if (btn) {
+    btn.disabled = true;
+    const label = btn.querySelector('.btn-label')?.textContent || 'Exporting…';
+    btn.querySelector('.btn-label').textContent = 'Exporting…';
+  }
+  try {
+    const payload = await adminApi('export', { body: { type } });
+    const csv = payload.csv || '';
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = payload.filename || `loyalty-${type}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast(`Exported ${type}`);
+  } catch (err) {
+    console.error(err);
+    if (err?.code !== 'UNAUTHENTICATED') toast('Could not export data');
+  } finally {
+    if (btn && btn.isConnected) {
+      btn.disabled = false;
+      const label = btn.dataset.export === 'customers' ? 'Export customers' : 'Export history';
+      btn.querySelector('.btn-label').textContent = label;
+    }
+  }
+}
+
 // ───────────────────────────── Audit ─────────────────────────────
 
 async function loadAudit() {
@@ -1533,7 +1775,10 @@ async function handleDelegatedClick(e) {
   if (reverseBtn) { await reverseStamp(reverseBtn.dataset.reverse, reverseBtn); return; }
 
   const newReqBtn = target.closest('[data-new-request]');
-  if (newReqBtn) { await createStampRequest(newReqBtn.dataset.newRequest, newReqBtn); }
+  if (newReqBtn) { await createStampRequest(newReqBtn.dataset.newRequest, newReqBtn); return; }
+
+  const exportBtn = target.closest('[data-export]');
+  if (exportBtn) { await handleExport(exportBtn.dataset.export, exportBtn); }
 }
 
 // ───────────────────────────── Wiring & go ─────────────────────────────
@@ -1568,6 +1813,14 @@ function initUi() {
 
   const refresh = $('refresh-pending');
   if (refresh) refresh.addEventListener('click', () => refreshPending(refresh));
+
+  const search = $('customers-search');
+  if (search) {
+    search.addEventListener('input', () => {
+      state.customersFilter = search.value;
+      renderCustomers();
+    });
+  }
 
   document.addEventListener('click', handleDelegatedClick);
 }
